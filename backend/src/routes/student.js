@@ -164,7 +164,7 @@ export function studentRoutes({ authenticate, send, fail, parse }) {
       Application.countDocuments(filter),
     ]);
     const interviews = await Interview.find({ application: { $in: records.map(record => record._id) } })
-      .select('application round startsAt location').sort({ startsAt: 1 }).lean();
+      .select('application round startsAt location completedAt').sort({ startsAt: 1 }).lean();
     const grouped = Map.groupBy(interviews, item => String(item.application));
     send(res, { records: records.map(record => ({ ...record, interviews: grouped.get(String(record._id)) ?? [] })), page: current, limit: 20, total });
   });

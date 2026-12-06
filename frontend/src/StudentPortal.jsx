@@ -126,7 +126,7 @@ function Announcements({ records }) {
 }
 
 function Interviews({ records }) {
-  return records.length ? <ul>{records.map(record => <li key={record._id}>{record.round} · {when(record.startsAt)} · {record.location}</li>)}</ul>
+  return records.length ? <ul>{records.map(record => <li key={record._id}>{record.round} · {when(record.startsAt)} · {record.location}{record.completedAt && ' · Completed'}</li>)}</ul>
     : <p>No interviews scheduled.</p>;
 }
 

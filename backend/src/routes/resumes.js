@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import { Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
+import { recruiterApplication } from '../services/recruiter-scope.js';
 import { Student } from '../models/students.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 0, parts: 2 } }).single('resume');
@@ -92,5 +93,11 @@ export function resumeRoutes({ authenticate, send, fail, parse }) {
     if (req.user.role !== 'PLACEMENT_OFFICER') fail(403, 'FORBIDDEN', 'Placement officer access required');
     next();
   }, (req, res) => download({ _id: parse(id, req.params.id) }, res));
+  router.get('/applications/:id/resume', async (req, res) => {
+    if (req.user.role !== 'RECRUITER') fail(403, 'FORBIDDEN', 'Recruiter access required');
+    const application = await recruiterApplication(req.user._id, parse(id, req.params.id));
+    if (!application) fail(404, 'APPLICATION_NOT_FOUND', 'Application not found');
+    await download({ _id: application.student }, res);
+  });
   return router;
 }

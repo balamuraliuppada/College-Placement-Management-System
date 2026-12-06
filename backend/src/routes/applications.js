@@ -5,6 +5,7 @@ import { AuditLog, SystemSettings } from '../models/administration.js';
 import { Company, PlacementDrive } from '../models/placement.js';
 import { Student } from '../models/students.js';
 import { Application, Interview } from '../models/recruitment.js';
+import { recruiterApplication, recruiterDriveIds } from '../services/recruiter-scope.js';
 import { applicationEligibility } from '../services/eligibility.js';
 
 const id = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid record ID');
@@ -23,6 +24,11 @@ export function applicationRoutes({ authenticate, send, fail, parse }) {
   const student = role('STUDENT');
   const officer = role('PLACEMENT_OFFICER');
   const recruiter = role('RECRUITER');
+  async function ensureRecruitmentAccess(req, target) {
+    if (req.user.role === 'PLACEMENT_OFFICER') return;
+    if (req.user.role !== 'RECRUITER') fail(403, 'FORBIDDEN', 'Placement officer or recruiter access required');
+    if (!await recruiterApplication(req.user._id, target)) fail(404, 'APPLICATION_NOT_FOUND', 'Application not found');
+  }
   const audit = (req, action, target) => AuditLog.create({
     actor: req.user._id, actorEmail: req.user.email, action, target: String(target),
   });
@@ -52,37 +58,42 @@ export function applicationRoutes({ authenticate, send, fail, parse }) {
   });
 
   router.get('/applications', async (req, res) => {
-    const input = parse(z.object({ page, drive: id.optional(), status: z.enum(statuses).optional() }), req.query);
-    const { page: current, ...filter } = input;
+    const input = parse(z.object({ page, drive: id.optional(), status: z.enum(statuses).optional(),
+      search: z.string().trim().max(120).optional() }), req.query);
+    const { page: current, search, ...filter } = input;
     if (req.user.role === 'RECRUITER') {
-      const companies = await Company.distinct('_id', { recruiter: req.user._id, archived: false });
-      const visibleDrives = await PlacementDrive.distinct('_id', {
-        company: { $in: companies }, ...(filter.drive && { _id: filter.drive }),
-      });
-      filter.drive = { $in: visibleDrives };
+      filter.drive = { $in: await recruiterDriveIds(req.user._id, filter.drive) };
     } else if (req.user.role !== 'PLACEMENT_OFFICER') {
       fail(403, 'FORBIDDEN', 'Placement officer or recruiter access required');
+    }
+    if (search) {
+      const pattern = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      const scope = await Application.distinct('student', filter);
+      const students = await Student.find({ _id: { $in: scope } }).select('rollNumber user').populate('user', 'name');
+      filter.student = { $in: students.filter(student => pattern.test(student.rollNumber) || pattern.test(student.user?.name ?? '')).map(student => student._id) };
     }
     const [records, total] = await Promise.all([
       Application.find(filter).sort({ _id: -1 }).skip((current - 1) * 20).limit(20)
         .populate('drive', 'title rounds').populate({ path: 'student', select: 'user rollNumber', populate: { path: 'user', select: 'name' } }).lean(),
       Application.countDocuments(filter),
     ]);
-    const interviews = await Interview.find({ application: { $in: records.map(record => record._id) } }).sort({ startsAt: 1 }).lean();
+    const interviews = await Interview.find({ application: { $in: records.map(record => record._id) } }).select(req.user.role === 'RECRUITER' ? '+feedback' : '-feedback').sort({ startsAt: 1 }).lean();
     const byApplication = Map.groupBy(interviews, interview => String(interview.application));
     send(res, { records: records.map(record => ({ ...record, interviews: byApplication.get(String(record._id)) ?? [] })), total, page: current, limit: 20 });
   });
 
-  router.post('/applications/:id/status', officer, async (req, res) => {
+  router.post('/applications/:id/status', async (req, res) => {
     const { status } = parse(z.strictObject({ status: z.enum(Object.keys(transitions)) }), req.body);
-    const record = await Application.findOneAndUpdate({ _id: parse(id, req.params.id), status: { $in: transitions[status] } },
+    const target = parse(id, req.params.id);
+    await ensureRecruitmentAccess(req, target);
+    const record = await Application.findOneAndUpdate({ _id: target, status: { $in: transitions[status] } },
       { $set: { status }, $push: { history: { status, at: new Date() } } }, { new: true });
     if (!record) fail(409, 'INVALID_TRANSITION', 'Application cannot be moved to the requested status');
     const profile = await Student.findById(record.student).select('user');
     await Promise.all([
       audit(req, 'Application marked ' + status.toLowerCase(), record._id),
       Notification.create({ recipient: profile.user, title: 'Application ' + status.toLowerCase(),
-        body: 'The placement office updated your application status.' }),
+        body: 'Your application moved to the ' + status.toLowerCase() + ' stage.' }),
     ]);
     send(res, record);
   });
@@ -92,10 +103,7 @@ export function applicationRoutes({ authenticate, send, fail, parse }) {
       decision: z.enum(['SELECTED', 'REJECTED']), note: z.string().trim().max(1000),
     }), req.body);
     const target = parse(id, req.params.id);
-    const application = await Application.findById(target).populate('drive', 'company');
-    if (!application?.drive || !await Company.exists({ _id: application.drive.company, recruiter: req.user._id, archived: false })) {
-      fail(404, 'APPLICATION_NOT_FOUND', 'Application not found');
-    }
+    await ensureRecruitmentAccess(req, target);
     const record = await Application.findOneAndUpdate({
       _id: target, status: 'SHORTLISTED', 'recommendation.decision': { $exists: false },
     }, { $set: { recommendation: { ...input, recruiter: req.user._id, decidedAt: new Date() } } }, { new: true });
@@ -121,13 +129,15 @@ export function applicationRoutes({ authenticate, send, fail, parse }) {
     send(res, record);
   });
 
-  router.post('/applications/:id/interviews', officer, async (req, res) => {
+  router.post('/applications/:id/interviews', async (req, res) => {
     const input = parse(z.strictObject({
       round: z.string().trim().min(2).max(160),
       startsAt: z.iso.datetime({ offset: true }).transform(value => new Date(value)),
       location: z.string().trim().min(2).max(250),
     }), req.body);
-    const application = await Application.findOne({ _id: parse(id, req.params.id), status: 'SHORTLISTED' }).populate('drive', 'rounds');
+    const target = parse(id, req.params.id);
+    await ensureRecruitmentAccess(req, target);
+    const application = await Application.findOne({ _id: target, status: 'SHORTLISTED', 'recommendation.decision': { $exists: false } }).populate('drive', 'rounds');
     if (!application) fail(409, 'NOT_SHORTLISTED', 'Only shortlisted applications can be scheduled');
     if (!application.drive?.rounds.includes(input.round)) fail(400, 'INVALID_ROUND', 'Select a round from the placement drive');
     if (input.startsAt <= new Date()) fail(400, 'INVALID_SCHEDULE', 'Choose a future interview time');
@@ -141,9 +151,27 @@ export function applicationRoutes({ authenticate, send, fail, parse }) {
     send(res, interview, 201);
   });
 
-  router.get('/interviews', officer, async (req, res) => {
+  router.patch('/applications/:id/interviews/:interviewId/feedback', recruiter, async (req, res) => {
+    const target = parse(id, req.params.id);
+    const interviewId = parse(id, req.params.interviewId);
+    await ensureRecruitmentAccess(req, target);
+    const { feedback } = parse(z.strictObject({ feedback: z.string().trim().min(3).max(2000) }), req.body);
+    const interview = await Interview.findOneAndUpdate({ _id: interviewId, application: target,
+      startsAt: { $lte: new Date() }, completedAt: { $exists: false } },
+    { $set: { feedback, completedAt: new Date() } }, { new: true }).select('+feedback');
+    if (!interview) fail(409, 'FEEDBACK_UNAVAILABLE', 'Feedback can be recorded once after the interview starts');
+    await audit(req, 'Completed interview round', interviewId);
+    send(res, interview);
+  });
+
+  router.get('/interviews', async (req, res) => {
+    if (!['PLACEMENT_OFFICER', 'RECRUITER'].includes(req.user.role)) fail(403, 'FORBIDDEN', 'Placement officer or recruiter access required');
     const current = parse(page, req.query.page);
     const filter = { startsAt: { $gte: new Date() } };
+    if (req.user.role === 'RECRUITER') {
+      const ids = await recruiterDriveIds(req.user._id);
+      filter.application = { $in: await Application.distinct('_id', { drive: { $in: ids }, status: { $ne: 'WITHDRAWN' } }) };
+    }
     const [records, total] = await Promise.all([
       Interview.find(filter).sort({ startsAt: 1, _id: 1 }).skip((current - 1) * 20).limit(20)
         .populate({ path: 'application', select: 'drive student status', populate: [

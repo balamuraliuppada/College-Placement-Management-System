@@ -70,3 +70,11 @@ The initial checkpoint established the infrastructure for the administration wor
 - Extended Docker integration coverage for registration, cross-account isolation, verification changes, eligibility, withdrawal, offer policy and password changes. Existing Phase 3 tests continue to cover private PDF storage and notification permissions.
 - The app still uses short-lived access tokens held in memory. Browser session restoration, forgotten passwords and Playwright browser coverage remain pending.
 - The final Docker regression suite passed against isolated MongoDB, including the one-offer limit and decline flow. The student frontend built successfully, and the development proxy returned a successful database readiness check.
+
+## Phase 5 recruiter portal
+
+- Added recruiter browser sign-in, a company-scoped dashboard, company branding and contact editing, draft drive forms, submission for approval and progress tracking.
+- Added applicant search and status filtering, scoped candidate profile and PDF resume access, screening, interview scheduling, private feedback and round completion, and selected-candidate CSV export.
+- Existing recruiter result recommendations feed the placement officer approval workflow. Recruiters can see pending and approved decisions. Students see completion dates and schedules, while feedback remains private.
+- Extended Docker regression coverage for company scoping, applicant and resume isolation, screening, interviews, private feedback, result approval and exports. Browser end-to-end verification and the full cross-role integration milestone remain pending.
+- Verification encountered Docker Desktop startup timeouts. The isolated MongoDB health check repeatedly exceeded its previous 5-second timeout, and Docker did not complete a clean engine restart. The test override now allows up to 30 seconds per MongoDB probe. Node syntax checks and Git whitespace checks passed. The final Docker regression run and Vite production build still need confirmation.

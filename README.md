@@ -1,6 +1,6 @@
 # College Placement Management System
 
-The development stack includes the administrator, placement officer and student portals. See [development progress](DEVELOPMENT_PROGRESS.md) for the current scope.
+The development stack includes the administrator, placement officer, student and recruiter portals. See [development progress](DEVELOPMENT_PROGRESS.md) for the current scope.
 
 ## Development
 
@@ -64,19 +64,19 @@ Phase 3 adds company and drive records under `/api/v1/placement`. An administrat
 - Placement officers approve submitted drives, publish approved drives, and close or cancel drives. They can publish their own drafts directly.
 - The API validates dates, academic references, and company availability when relevant. Salary is stored in INR LPA.
 
-The browser sign-in serves administrators, placement officers and students. Recruiters can use the placement endpoints directly while their portal is in development. The isolated smoke test above exercises the recruiter-to-officer drive lifecycle.
+The browser sign-in serves all four roles, including recruiters with an assigned company. The isolated smoke test above exercises the recruiter-to-officer drive lifecycle.
 
 ### Placement officer portal
 
 Create an active Placement Officer account in the administrator portal, sign out, and sign in with that account at http://localhost:5173. The officer can manage companies and drives, record and review academic profiles for existing student accounts, export filtered records, review drive eligibility, manage applications, schedule interviews, post announcements and print the overview.
 
-Student accounts can upload a private PDF to `PUT /api/v1/files/me/resume` using multipart field `resume`. Students can download or remove their own file. Officers can download the file from the student list. Student applications can be submitted through `POST /api/v1/recruitment/drives/:id/apply` by an eligible authenticated student while applications are open. Students can also apply from their browser portal. The recruiter browser portal is a separate milestone.
+Student accounts can upload a private PDF to `PUT /api/v1/files/me/resume` using multipart field `resume`. Students can download or remove their own file. Officers can download the file from the student list. Student applications can be submitted through `POST /api/v1/recruitment/drives/:id/apply` by an eligible authenticated student while applications are open. Students can also apply from their browser portal. Recruiters can review assigned-company applications in their browser portal.
 
 The Reports view filters applications by department, batch, company, update dates and status and supports CSV export and printing. The overview counts distinct selected students. The selection rate uses active verified student profiles as the denominator and counts selections in that same population. Salary and company totals use selected applications. Monthly selections use the month an application reached its selected state. Final selections appear after the placement officer approves a recruiter recommendation. Students record their offer response in the student portal.
 
 ### Recruiter result review
 
-An assigned recruiter can list company applications at `GET /api/v1/recruitment/applications`. After a student is shortlisted, the recruiter can submit `{ "decision": "SELECTED", "note": "Interview feedback" }` or a rejection to `POST /api/v1/recruitment/applications/:id/recommendation`. The placement officer reviews the recommendation in the Applications view and approves the result. Recruiter resume access and interview feedback remain part of the recruiter portal milestone.
+An assigned recruiter can list company applications at `GET /api/v1/recruitment/applications`. After a student is shortlisted, the recruiter can submit `{ "decision": "SELECTED", "note": "Interview feedback" }` or a rejection to `POST /api/v1/recruitment/applications/:id/recommendation`. The placement officer reviews the recommendation in the Applications view and approves the result. Recruiters can review candidate resumes and record private interview feedback from the applicant view.
 
 ## Student portal
 
@@ -85,3 +85,11 @@ Visit http://localhost:5173 and select **Register as a student**, or sign in wit
 Use **Opportunities** to search published drives, view eligibility reasons and apply. **Applications** shows the status history and scheduled rounds. Withdrawals are allowed while the application is awaiting review and its drive is still accepting applications. A withdrawn record remains in the history and prevents another application to the same drive.
 
 **Offers** shows recruiter results approved by a placement officer. Accepting or declining an offer records a final response. When the college limits students to one accepted offer, the API also blocks further applications after acceptance. The calendar, announcements and notifications show information for the signed-in student. Password changes invalidate earlier access tokens.
+
+## Recruiter portal
+
+Create a Recruiter account from the administrator portal. A placement officer assigns that account to a company in the Companies view. Sign in at http://localhost:5173 to see the recruitment dashboard and assigned company profiles. Recruiters can edit company descriptions, industry, recruiting contact information, websites and logos. The placement office manages company assignment and archival.
+
+Create and submit a drive draft from **Placement drives**. The placement officer approves and publishes it. In **Applicants**, search by name or roll number, filter by status, and use **View applicants** on a drive to scope the list to that opening. Review candidate profiles and download resumes from the corresponding application. Shortlist or reject at screening, schedule configured interview rounds, and record feedback after an interview starts.
+
+Submit a final recommendation for a shortlisted candidate. The placement officer must approve it before a student sees a final result or an offer. Export approved selected candidates from the Applicants view, with the current drive filter applied when one is selected.

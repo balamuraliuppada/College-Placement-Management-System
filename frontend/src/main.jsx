@@ -1,3 +1,4 @@
+import { RecruiterPortal } from './RecruiterPortal.jsx';
 import { StudentPortal } from './StudentPortal.jsx';
 import { OfficerPortal } from './OfficerPortal.jsx';
 import React, { useEffect, useState } from 'react';
@@ -198,6 +199,7 @@ function App() {
   const signOut = React.useCallback(() => setSession(null), []);
   if (session?.user.role === 'PLACEMENT_OFFICER') return <OfficerPortal session={session} request={request} signOut={signOut}/>;
   if (session?.user.role === 'STUDENT') return <StudentPortal session={session} request={request} signOut={signOut} updateUser={user => setSession({ ...session, user })}/>;
+  if (session?.user.role === 'RECRUITER') return <RecruiterPortal session={session} request={request} signOut={signOut}/>;
   if (session) return <Portal session={session} signOut={signOut} updateUser={user => setSession({ ...session, user })}/>;
   return <main className="signin">
     <section className="panel">
@@ -211,7 +213,7 @@ function App() {
           setRegister(false);
         }}/> : <Form key="login" fields={[[ 'email', 'Email', 'email' ], [ 'password', 'Password', 'password' ]]} button="Sign in" onSave={async body => {
         const next = await request('auth/login', null, 'POST', body);
-        if (!['ADMIN', 'PLACEMENT_OFFICER', 'STUDENT'].includes(next.user.role)) throw new Error('Your browser portal is not available yet');
+        if (!['ADMIN', 'PLACEMENT_OFFICER', 'STUDENT', 'RECRUITER'].includes(next.user.role)) throw new Error('Your browser portal is not available yet');
         setSession(next);
       }}/>}
       <button type="button" className="btn btn-link px-0 mt-3" onClick={() => setRegister(value => !value)}>

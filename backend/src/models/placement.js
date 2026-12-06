@@ -9,6 +9,7 @@ export const Company = model('Company', new Schema({
   industry: { type: String, required: true },
   description: { type: String, default: '' },
   website: String,
+  logo: { type: String, select: false },
   contactEmail: { type: String, required: true },
   recruiter: reference('User', false),
   archived: { type: Boolean, default: false },

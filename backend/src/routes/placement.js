@@ -54,7 +54,7 @@ export function placementRoutes({ authenticate, send, fail, parse }) {
   });
 
   function companyScope(req) {
-    return req.user.role === 'RECRUITER' ? { recruiter: req.user._id } : {};
+    return req.user.role === 'RECRUITER' ? { recruiter: req.user._id, archived: false } : {};
   }
 
   async function companyData(body) {
@@ -146,7 +146,9 @@ export function placementRoutes({ authenticate, send, fail, parse }) {
   router.put('/drives/:id', async (req, res) => {
     const drive = await loadDrive(req);
     const data = parse(driveInput, req.body);
-    if (drive.status !== 'DRAFT') fail(409, 'INVALID_TRANSITION', 'Only draft drives can be edited');
+    if (drive.status !== 'DRAFT' || (req.user.role === 'RECRUITER' && !drive.createdBy.equals(req.user._id))) {
+      fail(409, 'INVALID_TRANSITION', 'Only authorized draft drives can be edited');
+    }
     await validateReferences(req, data);
     const updated = await PlacementDrive.findOneAndUpdate({ _id: drive._id, status: 'DRAFT', updatedAt: drive.updatedAt },
       { $set: data }, { new: true, runValidators: true });
@@ -159,7 +161,7 @@ export function placementRoutes({ authenticate, send, fail, parse }) {
     const transition = transitions[status];
     if (req.user.role !== transition.role) fail(403, 'FORBIDDEN', 'This action requires a different role');
     const drive = await loadDrive(req);
-    if (!transition.from.includes(drive.status) ||
+    if (!transition.from.includes(drive.status) || (status === 'SUBMITTED' && !drive.createdBy.equals(req.user._id)) ||
       (status === 'PUBLISHED' && drive.status === 'DRAFT' && !drive.createdBy.equals(req.user._id))) {
       fail(409, 'INVALID_TRANSITION', 'This drive cannot move to the requested status');
     }

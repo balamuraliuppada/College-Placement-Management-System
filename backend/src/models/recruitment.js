@@ -29,6 +29,8 @@ const interview = new Schema({
   startsAt: { type: Date, required: true },
   location: { type: String, required: true },
   scheduledBy: ref('User'),
+  feedback: { type: String, select: false },
+  completedAt: Date,
 }, { timestamps: true });
 interview.index({ application: 1, round: 1 }, { unique: true });
 export const Interview = model('Interview', interview);

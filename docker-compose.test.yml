@@ -1,4 +1,7 @@
 services:
+  mongodb:
+    healthcheck:
+      timeout: 30s
   backend:
     ports: !reset []
     volumes: !reset []
