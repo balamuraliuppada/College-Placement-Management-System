@@ -13,8 +13,13 @@ const application = new Schema({
     reviewedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     reviewedAt: Date,
   },
-  status: { type: String, enum: ['APPLIED', 'SHORTLISTED', 'SELECTED', 'REJECTED'], default: 'APPLIED' },
+  status: { type: String, enum: ['APPLIED', 'SHORTLISTED', 'SELECTED', 'REJECTED', 'WITHDRAWN'], default: 'APPLIED' },
+  history: [{ _id: false, status: String, at: Date }],
+  offerResponse: { type: String, enum: ['ACCEPTED', 'DECLINED'] },
+  offerRespondedAt: Date,
+  exclusiveAcceptance: Boolean,
 }, { timestamps: true });
+application.index({ student: 1, exclusiveAcceptance: 1 }, { unique: true, partialFilterExpression: { exclusiveAcceptance: true } });
 application.index({ student: 1, drive: 1 }, { unique: true });
 export const Application = model('Application', application);
 

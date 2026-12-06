@@ -1,3 +1,4 @@
+import { studentRoutes } from './student.js';
 import { notificationRoutes } from './notifications.js';
 import { resumeRoutes } from './resumes.js';
 import { applicationRoutes } from './applications.js';
@@ -63,6 +64,7 @@ export function administrationRoutes(secret) {
   router.use('/recruitment', applicationRoutes({ authenticate, send, fail, parse }));
   router.use('/files', resumeRoutes({ authenticate, send, fail, parse }));
   router.use('/notifications', notificationRoutes({ authenticate, send, fail, parse }));
+  router.use('/student', studentRoutes({ authenticate, send, fail, parse }));
 
   const admin = Router();
   admin.use(authenticate, (req, _res, next) => {

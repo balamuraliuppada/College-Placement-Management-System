@@ -1,15 +1,15 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { Notification } from '../models/notification.js';
-import { AuditLog } from '../models/administration.js';
+import { AuditLog, SystemSettings } from '../models/administration.js';
 import { Company, PlacementDrive } from '../models/placement.js';
 import { Student } from '../models/students.js';
 import { Application, Interview } from '../models/recruitment.js';
-import { academicEligibility } from '../services/eligibility.js';
+import { applicationEligibility } from '../services/eligibility.js';
 
 const id = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid record ID');
 const page = z.coerce.number().int().min(1).max(10000).default(1);
-const statuses = ['APPLIED', 'SHORTLISTED', 'SELECTED', 'REJECTED'];
+const statuses = ['APPLIED', 'SHORTLISTED', 'SELECTED', 'REJECTED', 'WITHDRAWN'];
 const transitions = { SHORTLISTED: ['APPLIED'], REJECTED: ['APPLIED'] };
 
 export function applicationRoutes({ authenticate, send, fail, parse }) {
@@ -35,12 +35,19 @@ export function applicationRoutes({ authenticate, send, fail, parse }) {
     ]);
     if (!drive) fail(404, 'DRIVE_NOT_FOUND', 'Placement drive not found');
     if (!await Company.exists({ _id: drive.company, archived: false })) fail(409, 'COMPANY_UNAVAILABLE', 'The company is currently unavailable');
-    if (!profile) fail(409, 'PROFILE_REQUIRED', 'Complete an academic profile before applying');
-    if (drive.opensAt > now || drive.deadline <= now) fail(409, 'APPLICATIONS_UNAVAILABLE', 'Applications are outside the application window');
-    const reasons = academicEligibility(profile, drive);
-    if (reasons.length) fail(409, 'INELIGIBLE', reasons.join('. '));
-    const record = await Application.create({ drive: drive._id, student: profile._id });
-    await audit(req, 'Submitted application', record._id);
+    const [settings, accepted, duplicate] = await Promise.all([
+      SystemSettings.findById('college').select('allowMultipleOffers'),
+      profile && Application.exists({ student: profile._id, offerResponse: 'ACCEPTED' }),
+      profile && Application.exists({ student: profile._id, drive: drive._id }),
+    ]);
+    const eligibility = applicationEligibility(profile, drive, { now, alreadyApplied: Boolean(duplicate),
+      policyBlocked: Boolean(accepted && !settings?.allowMultipleOffers) });
+    if (eligibility.status !== 'ELIGIBLE') fail(409, eligibility.status, eligibility.reasons.join('. '));
+    const record = await Application.create({ drive: drive._id, student: profile._id, history: [{ status: 'APPLIED', at: now }] });
+    await Promise.all([
+      audit(req, 'Submitted application', record._id),
+      Notification.create({ recipient: req.user._id, title: 'Application submitted', body: drive.title }),
+    ]);
     send(res, record, 201);
   });
 
@@ -69,7 +76,7 @@ export function applicationRoutes({ authenticate, send, fail, parse }) {
   router.post('/applications/:id/status', officer, async (req, res) => {
     const { status } = parse(z.strictObject({ status: z.enum(Object.keys(transitions)) }), req.body);
     const record = await Application.findOneAndUpdate({ _id: parse(id, req.params.id), status: { $in: transitions[status] } },
-      { $set: { status } }, { new: true });
+      { $set: { status }, $push: { history: { status, at: new Date() } } }, { new: true });
     if (!record) fail(409, 'INVALID_TRANSITION', 'Application cannot be moved to the requested status');
     const profile = await Student.findById(record.student).select('user');
     await Promise.all([
@@ -104,7 +111,7 @@ export function applicationRoutes({ authenticate, send, fail, parse }) {
     const status = application.recommendation.decision;
     const record = await Application.findOneAndUpdate({ _id: target, status: 'SHORTLISTED',
       'recommendation.decidedAt': application.recommendation.decidedAt },
-    { $set: { status, 'recommendation.reviewedBy': req.user._id, 'recommendation.reviewedAt': new Date() } }, { new: true });
+    { $set: { status, 'recommendation.reviewedBy': req.user._id, 'recommendation.reviewedAt': new Date() }, $push: { history: { status, at: new Date() } } }, { new: true });
     if (!record) fail(409, 'RESULT_CHANGED', 'Reload before approving the result');
     const profile = await Student.findById(record.student).select('user');
     await Promise.all([

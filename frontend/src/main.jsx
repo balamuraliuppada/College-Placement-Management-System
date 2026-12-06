@@ -1,3 +1,4 @@
+import { StudentPortal } from './StudentPortal.jsx';
 import { OfficerPortal } from './OfficerPortal.jsx';
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -192,18 +193,30 @@ function Portal({ session, signOut, updateUser }) {
 
 function App() {
   const [session, setSession] = useState(null);
+  const [register, setRegister] = useState(false);
+  const [registered, setRegistered] = useState(false);
   const signOut = React.useCallback(() => setSession(null), []);
   if (session?.user.role === 'PLACEMENT_OFFICER') return <OfficerPortal session={session} request={request} signOut={signOut}/>;
+  if (session?.user.role === 'STUDENT') return <StudentPortal session={session} request={request} signOut={signOut} updateUser={user => setSession({ ...session, user })}/>;
   if (session) return <Portal session={session} signOut={signOut} updateUser={user => setSession({ ...session, user })}/>;
   return <main className="signin">
     <section className="panel">
       <p className="eyebrow">Placement Cell</p>
-      <h1>Placement portal sign-in</h1>
-      <Form fields={[[ 'email', 'Email', 'email' ], [ 'password', 'Password', 'password' ]]} button="Sign in" onSave={async body => {
+      <h1>{register ? 'Student registration' : 'Placement portal sign-in'}</h1>
+      {registered && !register && <p role="status" className="text-success">Student account created. Sign in to complete your profile.</p>}
+      {register ? <Form key="register" fields={[[ 'name', 'Full name' ], [ 'email', 'Email', 'email' ], [ 'password', 'Password (minimum 10 characters)', 'password' ]]}
+        button="Create student account" onSave={async body => {
+          await request('student/register', null, 'POST', body);
+          setRegistered(true);
+          setRegister(false);
+        }}/> : <Form key="login" fields={[[ 'email', 'Email', 'email' ], [ 'password', 'Password', 'password' ]]} button="Sign in" onSave={async body => {
         const next = await request('auth/login', null, 'POST', body);
-        if (!['ADMIN', 'PLACEMENT_OFFICER'].includes(next.user.role)) throw new Error('Administrator or placement officer access required');
+        if (!['ADMIN', 'PLACEMENT_OFFICER', 'STUDENT'].includes(next.user.role)) throw new Error('Your browser portal is not available yet');
         setSession(next);
-      }}/>
+      }}/>}
+      <button type="button" className="btn btn-link px-0 mt-3" onClick={() => setRegister(value => !value)}>
+        {register ? 'Back to sign-in' : 'Register as a student'}
+      </button>
     </section>
   </main>;
 }

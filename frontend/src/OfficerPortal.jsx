@@ -219,7 +219,7 @@ export function OfficerPortal({ session, request, signOut }) {
           setFilters(Object.fromEntries([...new FormData(event.currentTarget)].filter(([, value]) => value)));
         }}>
           {section !== 'applications' && <input className="form-control" name="search" aria-label="Search records" placeholder={section === 'students' ? 'Name or roll number' : 'Search records'}/>}
-          {section === 'applications' && <select className="form-select" name="status" aria-label="Application status"><option value="">All statuses</option>{['APPLIED', 'SHORTLISTED', 'SELECTED', 'REJECTED'].map(value => <option key={value}>{value}</option>)}</select>}
+          {section === 'applications' && <select className="form-select" name="status" aria-label="Application status"><option value="">All statuses</option>{['APPLIED', 'SHORTLISTED', 'SELECTED', 'REJECTED', 'WITHDRAWN'].map(value => <option key={value}>{value}</option>)}</select>}
           {section === 'students' && <>
             <select className="form-select" name="department" aria-label="Department"><option value="">All departments</option>{departments.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
             <select className="form-select" name="batch" aria-label="Batch"><option value="">All batches</option>{batches.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
@@ -239,7 +239,7 @@ export function OfficerPortal({ session, request, signOut }) {
             <select className="form-select" name="department" aria-label="Report department"><option value="">All departments</option>{departments.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
             <select className="form-select" name="batch" aria-label="Report batch"><option value="">All batches</option>{batches.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
             <select className="form-select" name="company" aria-label="Report company"><option value="">All companies</option>{[...titlesByCompany].map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
-            <select className="form-select" name="status" aria-label="Report status"><option value="">All statuses</option>{['APPLIED', 'SHORTLISTED', 'SELECTED', 'REJECTED'].map(status => <option key={status}>{status}</option>)}</select>
+            <select className="form-select" name="status" aria-label="Report status"><option value="">All statuses</option>{['APPLIED', 'SHORTLISTED', 'SELECTED', 'REJECTED', 'WITHDRAWN'].map(status => <option key={status}>{status}</option>)}</select>
             <label>Updated from<input className="form-control" name="from" type="date"/></label>
             <label>Updated through<input className="form-control" name="to" type="date"/></label>
             <button className="btn btn-primary">Run report</button>
@@ -262,7 +262,7 @@ export function OfficerPortal({ session, request, signOut }) {
             <div><strong>{record.title ?? record.name ?? record.user?.name ?? record.rollNumber ?? record.student?.user?.name ?? record.application?.student?.user?.name ?? record.round}</strong>
               <p className="text-secondary mb-1">{section === 'students' ? [record.rollNumber, record.department?.name, 'CGPA ' + record.cgpa, record.verification].join(' · ')
                 : section === 'drives' ? [titlesByCompany.get(record.company), record.status, record.salaryLpa + ' LPA', new Date(record.driveDate).toLocaleDateString()].filter(Boolean).join(' · ')
-                  : section === 'companies' ? [record.industry, record.contactEmail, record.archived ? 'Archived' : 'Active'].join(' · ') : section === 'applications' ? [record.student?.rollNumber, record.drive?.title, record.status].join(' · ')
+                  : section === 'companies' ? [record.industry, record.contactEmail, record.archived ? 'Archived' : 'Active'].join(' · ') : section === 'applications' ? [record.student?.rollNumber, record.drive?.title, record.status, record.offerResponse && 'Offer ' + record.offerResponse.toLowerCase()].filter(Boolean).join(' · ')
                     : section === 'interviews' ? [record.application?.drive?.title, record.round, new Date(record.startsAt).toLocaleString(), record.location].join(' · ') : record.audience}</p>
               {section === 'applications' && record.recommendation?.decision && <p className="small mb-1">Recruiter recommendation: {record.recommendation.decision}{record.recommendation.note && ' · ' + record.recommendation.note}</p>}
               {section === 'applications' && record.interviews.map(interview => <p className="small mb-1" key={interview._id}>{interview.round} · {new Date(interview.startsAt).toLocaleString()} · {interview.location}</p>)}

@@ -37,3 +37,10 @@ aside button:hover, aside .selected { background: #243657; color: white; }
   .portal aside, .portal header, .portal button { display: none !important; }
   .panel { break-inside: avoid; }
 }
+
+.student-form-grid { display: grid; gap: 0 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
+.student-photo { width: 5rem; height: 5rem; object-fit: cover; border-radius: .65rem; margin-block: .35rem .75rem; }
+.student-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.student-timeline { border-left: 2px solid #93c5fd; padding-left: 1.75rem; }
+.student-timeline li { padding: .25rem 0; }
+.student-timeline span { color: #475569; margin-left: .35rem; }

@@ -26,7 +26,7 @@ const filters = z.object({
 });
 const reportFilters = z.object({
   department: id.optional(), batch: id.optional(), company: id.optional(),
-  status: z.enum(['APPLIED', 'SHORTLISTED', 'SELECTED', 'REJECTED']).optional(),
+  status: z.enum(['APPLIED', 'SHORTLISTED', 'SELECTED', 'REJECTED', 'WITHDRAWN']).optional(),
   from: z.iso.date().optional(), to: z.iso.date().optional(),
 }).refine(input => !input.from || !input.to || input.from <= input.to, 'Start date must be on or before end date');
 
@@ -247,7 +247,7 @@ export function officerRoutes({ authenticate, send, fail, parse }) {
   }
   router.get('/reports/applications', async (req, res) => {
     const records = await reportRows(parse(reportFilters, req.query));
-    const counts = { APPLIED: 0, SHORTLISTED: 0, SELECTED: 0, REJECTED: 0 };
+    const counts = { APPLIED: 0, SHORTLISTED: 0, SELECTED: 0, REJECTED: 0, WITHDRAWN: 0 };
     for (const record of records) counts[record.status] += 1;
     const selectedStudents = new Set(records.filter(record => record.status === 'SELECTED' && record.studentId)
       .map(record => String(record.studentId))).size;

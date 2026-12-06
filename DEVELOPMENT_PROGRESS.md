@@ -61,3 +61,12 @@ The initial checkpoint established the infrastructure for the administration wor
 - Added an overview with company and department data, distinct selected students, salary statistics, monthly selections, activity history and printing. Added officer announcement creation.
 - Added an application report with department, batch, company, date and status filters, plus CSV and print views. The wider multi-role report suite, student and recruiter browser flows, student offer responses, and Playwright browser verification are pending. Audit and notification writes follow the main mutation on standalone MongoDB.
 - Final verification passed in Docker against isolated MongoDB for administration, placement, officer workflow, private resumes, notifications, recruiter visibility, and report filtering and CSV. The portal Vite build passed, and all three development services reported healthy.
+
+## Phase 4 student portal
+
+- Added public student-only registration and student browser sign-in, plus a database-backed overview and account settings.
+- Added academic profiles, contact and portfolio details, photographs, private PDF resume management and renewed verification after academic or skill changes.
+- Added searchable and filterable published opportunities, server-side eligibility reasons, application history and withdrawal, interview calendar, role-specific announcements, notifications and approved offer responses. MongoDB prevents duplicate applications and enforces one exclusive acceptance under the single-offer policy.
+- Extended Docker integration coverage for registration, cross-account isolation, verification changes, eligibility, withdrawal, offer policy and password changes. Existing Phase 3 tests continue to cover private PDF storage and notification permissions.
+- The app still uses short-lived access tokens held in memory. Browser session restoration, forgotten passwords and Playwright browser coverage remain pending.
+- The final Docker regression suite passed against isolated MongoDB, including the one-offer limit and decline flow. The student frontend built successfully, and the development proxy returned a successful database readiness check.
