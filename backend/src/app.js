@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto';
+import { administrationRoutes } from './routes/administration.js';
 import express from 'express';
 import helmet from 'helmet';
 import mongoose from 'mongoose';
@@ -23,11 +25,20 @@ app.get('/api/ready', async (_req, res) => {
   }
 });
 
+const jwtSecret = process.env.JWT_SECRET ?? (process.env.NODE_ENV === 'production' ? undefined : randomBytes(32).toString('hex'));
+app.use('/api/v1', administrationRoutes(jwtSecret));
+
 app.use((_req, res) => {
   res.status(404).json({ success: false, message: 'Route not found', code: 'NOT_FOUND' });
 });
 
 app.use((error, _req, res, _next) => {
+  if (error.code === 11000) {
+    return res.status(409).json({ success: false, code: 'DUPLICATE_RECORD', message: 'A record with those values already exists' });
+  }
+  if (Number.isInteger(error.status) && typeof error.code === 'string' && error.status >= 400 && error.status < 500) {
+    return res.status(error.status).json({ success: false, code: error.code, message: error.message });
+  }
   const invalidJson = error.type === 'entity.parse.failed';
   const tooLarge = error.type === 'entity.too.large';
   if (!invalidJson && !tooLarge) console.error(error);

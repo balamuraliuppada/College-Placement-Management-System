@@ -1,0 +1,31 @@
+:root { color: #0f172a; background: #f8fafc; }
+body { background: #f8fafc; color: #0f172a; font-family: system-ui, sans-serif; }
+.signin { min-height: 100vh; display: grid; place-items: center; padding: 1.25rem; }
+.signin .panel { width: min(100%, 28rem); padding: 2rem; }
+.eyebrow { color: #2563eb; font-weight: 650; }
+h1 { font-size: clamp(1.5rem, 3vw, 2rem); font-weight: 700; }
+h2 { font-size: 1.15rem; font-weight: 650; }
+.portal { display: grid; grid-template-columns: 15rem 1fr; min-height: 100vh; }
+aside { padding: 1.5rem 1rem; background: #0f172a; color: white; }
+.brand { font-weight: 700; }
+aside button { display: block; text-align: left; width: 100%; margin: .25rem 0; padding: .55rem .75rem; background: transparent; border: 0; border-radius: .4rem; color: #e2e8f0; }
+aside button:hover, aside .selected { background: #243657; color: white; }
+.workspace { min-width: 0; }
+.workspace header { display: flex; justify-content: flex-end; align-items: center; gap: 1rem; padding: .75rem 1.5rem; border-bottom: 1px solid #e2e8f0; background: white; }
+.workspace main { max-width: 82rem; margin: auto; padding: clamp(1rem, 3vw, 2rem); }
+.section-heading, .search, .pagination-controls { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: 1rem; }
+.search { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); max-width: 48rem; }
+.pagination-controls { justify-content: flex-end; }
+.panel { background: white; border: 1px solid #e2e8f0; border-radius: .75rem; padding: 1.25rem; margin-bottom: 1rem; }
+.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .75rem; margin-bottom: 1rem; }
+.metric { margin: 0; }
+.metric strong { display: block; font-size: 1.65rem; }
+.metric span { color: #475569; font-size: .9rem; }
+.field { display: block; max-width: 34rem; margin-block: .8rem; }
+.field > span { display: inline-block; margin-bottom: .25rem; font-weight: 550; }
+.field .form-check-input { margin-left: .5rem; }
+@media (max-width: 700px) {
+  .portal { grid-template-columns: 1fr; }
+  aside nav { display: flex; gap: .35rem; flex-wrap: wrap; }
+  aside button { width: auto; }
+}

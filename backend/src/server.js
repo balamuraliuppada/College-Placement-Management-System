@@ -1,11 +1,10 @@
+import { connectDatabase } from './config/database.js';
+import { AcademicBatch, Department, User } from './models/administration.js';
 import mongoose from 'mongoose';
 import { app } from './app.js';
 
-const password = process.env.MONGO_APP_PASSWORD;
-if (!password) throw new Error('MONGO_APP_PASSWORD is required');
-
-const uri = `mongodb://placement:${encodeURIComponent(password)}@mongodb:27017/college_placement_db`;
-await mongoose.connect(uri, { serverSelectionTimeoutMS: 5000 });
+await connectDatabase();
+await Promise.all([User.init(), Department.init(), AcademicBatch.init()]);
 const server = app.listen(5000, '0.0.0.0', () => console.log('API listening on port 5000'));
 
 function shutdown() {
