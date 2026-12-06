@@ -54,3 +54,26 @@ docker compose -p placement-admin-test -f docker-compose.yml -f docker-compose.t
 docker compose -p placement-admin-test -f docker-compose.yml -f docker-compose.test.yml exec -T backend node tests/admin-smoke.js
 docker compose -p placement-admin-test -f docker-compose.yml -f docker-compose.test.yml stop
 ```
+
+## Placement officer and recruiter APIs
+
+Phase 3 adds company and drive records under `/api/v1/placement`. An administrator provisions placement officer and recruiter accounts through the administrator portal. Use either account's access token from `POST /api/v1/auth/login` in the Authorization bearer header.
+
+- Placement officers create companies, assign active recruiter accounts, and archive or restore companies.
+- Recruiters see their assigned companies and associated drives. They can create drafts for an assigned company and submit drafts for approval.
+- Placement officers approve submitted drives, publish approved drives, and close or cancel drives. They can publish their own drafts directly.
+- The API validates dates, academic references, and company availability when relevant. Salary is stored in INR LPA.
+
+The browser sign-in serves administrators and placement officers. Recruiters can use the placement endpoints directly while their portal is in development. The isolated smoke test above exercises the recruiter-to-officer drive lifecycle.
+
+### Placement officer portal
+
+Create an active Placement Officer account in the administrator portal, sign out, and sign in with that account at http://localhost:5173. The officer can manage companies and drives, record and review academic profiles for existing student accounts, export filtered records, review drive eligibility, manage applications, schedule interviews, post announcements and print the overview.
+
+Student accounts can upload a private PDF to `PUT /api/v1/files/me/resume` using multipart field `resume`. Students can download or remove their own file. Officers can download the file from the student list. Student applications can be submitted through `POST /api/v1/recruitment/drives/:id/apply` by an eligible authenticated student while applications are open. The student and recruiter browser portals are separate milestones.
+
+The Reports view filters applications by department, batch, company, update dates and status and supports CSV export and printing. The overview counts distinct selected students. The selection rate uses active verified student profiles as the denominator and counts selections in that same population. Salary and company totals use selected applications. Monthly selections use the month an application reached its selected state. Final selections appear after the placement officer approves a recruiter recommendation. Student offer responses are part of the student portal milestone.
+
+### Recruiter result review
+
+An assigned recruiter can list company applications at `GET /api/v1/recruitment/applications`. After a student is shortlisted, the recruiter can submit `{ "decision": "SELECTED", "note": "Interview feedback" }` or a rejection to `POST /api/v1/recruitment/applications/:id/recommendation`. The placement officer reviews the recommendation in the Applications view and approves the result. Recruiter resume access and interview feedback remain part of the recruiter portal milestone.

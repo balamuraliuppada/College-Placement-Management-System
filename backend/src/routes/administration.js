@@ -1,3 +1,8 @@
+import { notificationRoutes } from './notifications.js';
+import { resumeRoutes } from './resumes.js';
+import { applicationRoutes } from './applications.js';
+import { officerRoutes } from './officer.js';
+import { placementRoutes } from './placement.js';
 import { Router } from 'express';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
@@ -52,6 +57,12 @@ export function administrationRoutes(secret) {
     next();
   }
   router.get('/auth/me', authenticate, (req, res) => send(res, publicUser(req.user)));
+
+  router.use('/placement', placementRoutes({ authenticate, send, fail, parse }));
+  router.use('/officer', officerRoutes({ authenticate, send, fail, parse }));
+  router.use('/recruitment', applicationRoutes({ authenticate, send, fail, parse }));
+  router.use('/files', resumeRoutes({ authenticate, send, fail, parse }));
+  router.use('/notifications', notificationRoutes({ authenticate, send, fail, parse }));
 
   const admin = Router();
   admin.use(authenticate, (req, _res, next) => {

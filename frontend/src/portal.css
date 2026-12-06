@@ -29,3 +29,11 @@ aside button:hover, aside .selected { background: #243657; color: white; }
   aside nav { display: flex; gap: .35rem; flex-wrap: wrap; }
   aside button { width: auto; }
 }
+
+.officer-row { display: flex; justify-content: space-between; gap: 1rem; padding: .75rem 0; border-bottom: 1px solid #e2e8f0; }
+.officer-row:last-child { border-bottom: 0; }
+@media print {
+  .portal { display: block; }
+  .portal aside, .portal header, .portal button { display: none !important; }
+  .panel { break-inside: avoid; }
+}

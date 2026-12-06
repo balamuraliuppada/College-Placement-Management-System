@@ -82,3 +82,144 @@ assert.ok(activity.records.some(record => record.action === 'Reset managed accou
 assert.ok(activity.records.every(record => !JSON.stringify(record).includes(newPassword)));
 
 console.log('Administration API smoke test passed.');
+
+// Reuse the accounts and academic fixtures created earlier in this isolated test.
+await api('/admin/users/' + officer._id, { method: 'PATCH', token, body: { active: true } });
+const officerToken = (await api('/auth/login', { method: 'POST', body })).accessToken;
+async function recruiterAccount(prefix) {
+  const credentials = { name: 'Campus Recruiter', email: prefix + suffix + '@example.test', password, role: 'RECRUITER' };
+  const user = await api('/admin/users', { method: 'POST', token, body: credentials, status: 201 });
+  const session = await api('/auth/login', { method: 'POST', body: credentials });
+  return { user, token: session.accessToken };
+}
+const recruiter = await recruiterAccount('recruiter-');
+const outsider = await recruiterAccount('outsider-');
+const companyData = { name: 'Fictional Engineering ' + suffix, industry: 'Technology', contactEmail: 'careers@example.test', recruiter: recruiter.user._id };
+await api('/placement/companies', { method: 'POST', token: recruiter.token, body: companyData, status: 403 });
+const company = await api('/placement/companies', { method: 'POST', token: officerToken, body: companyData, status: 201 });
+assert.equal(company.nameKey, undefined);
+assert.equal((await api('/placement/companies', { token: outsider.token })).total, 0);
+const future = days => new Date(Date.now() + days * 86400000).toISOString();
+const driveBody = {
+  company: company._id, title: 'Software Engineer', description: 'Build test engineering tools.',
+  location: 'Hyderabad', employmentType: 'FULL_TIME', salaryLpa: 8, vacancies: 2,
+  departments: [], batches: [batch._id], minCgpa: 7, maxBacklogs: 0, minSsc: 65,
+  minIntermediate: 65, skills: ['JavaScript'], rounds: ['Technical interview'],
+  opensAt: future(1), deadline: future(5), driveDate: future(6),
+};
+await api('/placement/drives', { method: 'POST', token: outsider.token, body: driveBody, status: 400 });
+await api('/placement/drives', { method: 'POST', token: recruiter.token, body: { ...driveBody, departments: [created._id] }, status: 400 });
+await api('/placement/drives', { method: 'POST', token: recruiter.token, body: { ...driveBody, opensAt: future(7) }, status: 400 });
+const drive = await api('/placement/drives', { method: 'POST', token: recruiter.token, body: driveBody, status: 201 });
+const drivePath = '/placement/drives/' + drive._id;
+const transition = (status, token, expected = 200) => api(drivePath + '/transition',
+  { method: 'POST', token, body: { status }, status: expected });
+await api(drivePath, { token: outsider.token, status: 404 });
+await transition('PUBLISHED', officerToken, 409);
+await transition('SUBMITTED', recruiter.token);
+await transition('APPROVED', recruiter.token, 403);
+await transition('APPROVED', officerToken);
+await transition('PUBLISHED', officerToken);
+await transition('PUBLISHED', officerToken, 409);
+assert.ok((await api('/placement/drives?status=PUBLISHED', { token: officerToken })).records.some(record => record._id === drive._id));
+await transition('CLOSED', officerToken);
+await api('/placement/companies/' + company._id + '/archive', {
+  method: 'PATCH', token: officerToken, body: { archived: true },
+});
+await api('/placement/drives', { method: 'POST', token: recruiter.token, body: driveBody, status: 400 });
+console.log('Placement API smoke test passed.');
+
+const studentCredentials = { name: 'Placement Student', email: 'student-' + suffix + '@example.test', password, role: 'STUDENT' };
+const studentUser = await api('/admin/users', { method: 'POST', token, body: studentCredentials, status: 201 });
+const studentToken = (await api('/auth/login', { method: 'POST', body: studentCredentials })).accessToken;
+await api('/officer/dashboard', { token: studentToken, status: 403 });
+const activeDepartment = await api('/admin/departments', { method: 'POST', token, body: { name: 'Electronics', code: 'EC-' + suffix.slice(0, 8) }, status: 201 });
+const academic = { user: studentUser._id, rollNumber: 'TEST-' + suffix.slice(0, 8), department: activeDepartment._id,
+  batch: batch._id, cgpa: 8, backlogs: 0, ssc: 85, intermediate: 82, skills: ['javascript'] };
+const profile = await api('/officer/students', { method: 'POST', token: officerToken, body: academic, status: 201 });
+assert.equal(profile.verification, 'PENDING');
+await api('/officer/students/' + profile._id + '/review', { method: 'POST', token: officerToken, body: { verification: 'REJECTED' }, status: 400 });
+await api('/officer/students/' + profile._id + '/review', { method: 'POST', token: officerToken, body: { verification: 'VERIFIED' } });
+const students = await api('/officer/students?verification=VERIFIED&minCgpa=8&maxBacklogs=0&search=' + academic.rollNumber, { token: officerToken });
+assert.equal(students.total, 1);
+const csvResponse = await fetch('http://127.0.0.1:5000/api/v1/officer/students.csv?search=' + academic.rollNumber,
+  { headers: { Authorization: 'Bearer ' + officerToken } });
+assert.equal(csvResponse.status, 200);
+assert.ok((await csvResponse.text()).includes(academic.rollNumber.toUpperCase()));
+await api('/officer/announcements', { method: 'POST', token: officerToken,
+  body: { title: 'Placement briefing', body: 'Review the academic criteria before applying.', audience: 'STUDENT' }, status: 201 });
+
+await api('/placement/companies/' + company._id + '/archive', {
+  method: 'PATCH', token: officerToken, body: { archived: false },
+});
+const openDrive = await api('/placement/drives', { method: 'POST', token: officerToken,
+  body: { ...driveBody, opensAt: future(-1), departments: [activeDepartment._id] }, status: 201 });
+await api('/placement/drives/' + openDrive._id + '/transition', { method: 'POST', token: officerToken, body: { status: 'PUBLISHED' } });
+const eligible = await api('/officer/drives/' + openDrive._id + '/eligibility?search=' + academic.rollNumber, { token: officerToken });
+assert.ok(eligible.records.some(record => record.rollNumber === academic.rollNumber.toUpperCase() && record.eligible));
+const apply = status => api('/recruitment/drives/' + openDrive._id + '/apply', { method: 'POST', token: studentToken, status });
+const application = await apply(201);
+await apply(409);
+await api('/recruitment/applications/' + application._id + '/status', {
+  method: 'POST', token: officerToken, body: { status: 'SHORTLISTED' },
+});
+await api('/recruitment/applications/' + application._id + '/interviews', {
+  method: 'POST', token: officerToken,
+  body: { round: 'Technical interview', startsAt: future(2), location: 'Placement cell' }, status: 201,
+});
+const resultPath = '/recruitment/applications/' + application._id;
+await api(resultPath + '/approve-result', { method: 'POST', token: officerToken, status: 409 });
+const recommendation = { decision: 'SELECTED', note: 'Passed the technical interview.' };
+await api(resultPath + '/recommendation', { method: 'POST', token: outsider.token, body: recommendation, status: 404 });
+await api(resultPath + '/recommendation', { method: 'POST', token: recruiter.token, body: recommendation });
+assert.equal((await api(resultPath + '/approve-result', { method: 'POST', token: officerToken })).status, 'SELECTED');
+const officerDashboard = await api('/officer/dashboard', { token: officerToken });
+assert.ok(officerDashboard.placed >= 1);
+assert.ok(officerDashboard.salary.highest >= 8);
+assert.ok((await api('/recruitment/interviews', { token: officerToken })).total >= 1);
+console.log('Placement officer workflow smoke test passed.');
+
+async function uploadResume(bytes) {
+  const form = new FormData();
+  form.set('resume', new Blob([bytes], { type: 'application/pdf' }), 'resume.pdf');
+  return fetch('http://127.0.0.1:5000/api/v1/files/me/resume', {
+    method: 'PUT', headers: { Authorization: 'Bearer ' + studentToken }, body: form,
+  });
+}
+assert.equal((await uploadResume('Plain text with a PDF extension')).status, 400);
+const pdf = '%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n';
+const uploaded = await uploadResume(pdf);
+assert.equal(uploaded.status, 200, await uploaded.text());
+const officerResume = await fetch('http://127.0.0.1:5000/api/v1/files/students/' + profile._id + '/resume',
+  { headers: { Authorization: 'Bearer ' + officerToken } });
+assert.equal(officerResume.status, 200);
+assert.equal(await officerResume.text(), pdf);
+const recruiterResume = await fetch('http://127.0.0.1:5000/api/v1/files/students/' + profile._id + '/resume',
+  { headers: { Authorization: 'Bearer ' + recruiter.token } });
+assert.equal(recruiterResume.status, 403);
+await api('/files/me/resume', { method: 'DELETE', token: studentToken });
+await api('/files/students/' + profile._id + '/resume', { token: officerToken, status: 404 });
+console.log('Private resume smoke test passed.');
+
+const notifications = await api('/notifications', { token: studentToken });
+assert.ok(notifications.records.some(record => record.title === 'Interview scheduled'));
+const notice = notifications.records[0];
+await api('/notifications/' + notice._id + '/read', { method: 'PATCH', token: recruiter.token, status: 404 });
+await api('/notifications/' + notice._id + '/read', { method: 'PATCH', token: studentToken });
+await api('/notifications/read-all', { method: 'PATCH', token: studentToken });
+assert.equal((await api('/notifications', { token: studentToken })).unread, 0);
+console.log('Notification smoke test passed.');
+
+const reportQuery = '?department=' + activeDepartment._id + '&company=' + company._id + '&status=SELECTED';
+const report = await api('/officer/reports/applications' + reportQuery, { token: officerToken });
+assert.equal(report.total, 1);
+assert.equal(report.selectedStudents, 1);
+assert.equal(report.counts.SELECTED, 1);
+await api('/officer/reports/applications?from=2026-12-30&to=2026-01-01', { token: officerToken, status: 400 });
+const reportCsv = await fetch('http://127.0.0.1:5000/api/v1/officer/reports/applications.csv' + reportQuery,
+  { headers: { Authorization: 'Bearer ' + officerToken } });
+assert.equal(reportCsv.status, 200);
+assert.ok((await reportCsv.text()).includes(academic.rollNumber.toUpperCase()));
+assert.equal((await api('/recruitment/applications?drive=' + openDrive._id, { token: outsider.token })).total, 0);
+assert.equal((await api('/recruitment/applications?drive=' + openDrive._id, { token: recruiter.token })).total, 1);
+console.log('Placement report and recruiter visibility smoke test passed.');

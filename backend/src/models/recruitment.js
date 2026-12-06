@@ -1,0 +1,29 @@
+import mongoose from 'mongoose';
+
+const { Schema, model } = mongoose;
+const ref = name => ({ type: Schema.Types.ObjectId, ref: name, required: true });
+const application = new Schema({
+  drive: ref('PlacementDrive'),
+  student: ref('Student'),
+  recommendation: {
+    decision: { type: String, enum: ['SELECTED', 'REJECTED'] },
+    note: String,
+    recruiter: { type: Schema.Types.ObjectId, ref: 'User' },
+    decidedAt: Date,
+    reviewedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    reviewedAt: Date,
+  },
+  status: { type: String, enum: ['APPLIED', 'SHORTLISTED', 'SELECTED', 'REJECTED'], default: 'APPLIED' },
+}, { timestamps: true });
+application.index({ student: 1, drive: 1 }, { unique: true });
+export const Application = model('Application', application);
+
+const interview = new Schema({
+  application: ref('Application'),
+  round: { type: String, required: true },
+  startsAt: { type: Date, required: true },
+  location: { type: String, required: true },
+  scheduledBy: ref('User'),
+}, { timestamps: true });
+interview.index({ application: 1, round: 1 }, { unique: true });
+export const Interview = model('Interview', interview);

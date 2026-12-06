@@ -45,3 +45,19 @@ The initial checkpoint established the infrastructure for the administration wor
 - Audit records are separate MongoDB writes following successful mutations. Transactional audit guarantees are pending.
 - Company verification, placement analytics and verification counts depend on the company, drive, student verification and results modules, which are pending. The policy settings are persisted and will be consumed by the eligibility workflow.
 - Browser sessions use short-lived in-memory access tokens. Refresh-token session restoration, user-facing forgotten passwords, and student registration remain pending.
+
+## Phase 3 company and drive checkpoint
+
+- Added persistent company and placement drive records, company archival, recruiter assignment, search and status filtering.
+- Added scoped recruiter access and the draft, submission, approval, publication, closure and cancellation rules. Academic and company references are validated before applicable operations.
+- Administration and placement API smoke tests passed in Docker against the isolated MongoDB project. Tests covered recruiter isolation, invalid references and dates, approval permissions, publication, closure and archive restrictions.
+- The next checkpoint below adds the officer interface and linked placement workflow.
+
+## Phase 3 officer portal and workflow
+
+- Added the browser portal, academic record review, filtered CSV export, eligibility previews, and protected PDF resume download. Students can upload, replace and remove PDF resumes through the authenticated API. PDF checks cover MIME type, signature and size.
+- Added student application submission with a unique database constraint, officer shortlisting, round-based interview scheduling and an interview calendar.
+- Added company-scoped recruiter recommendations. Officer approval is required before a final selection updates the dashboard. Persistent notifications cover academic verification, application decisions and interview schedules.
+- Added an overview with company and department data, distinct selected students, salary statistics, monthly selections, activity history and printing. Added officer announcement creation.
+- Added an application report with department, batch, company, date and status filters, plus CSV and print views. The wider multi-role report suite, student and recruiter browser flows, student offer responses, and Playwright browser verification are pending. Audit and notification writes follow the main mutation on standalone MongoDB.
+- Final verification passed in Docker against isolated MongoDB for administration, placement, officer workflow, private resumes, notifications, recruiter visibility, and report filtering and CSV. The portal Vite build passed, and all three development services reported healthy.

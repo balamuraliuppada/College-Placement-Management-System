@@ -1,3 +1,4 @@
+import { OfficerPortal } from './OfficerPortal.jsx';
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import 'bootstrap/dist/css/bootstrap.min.css';
@@ -192,14 +193,15 @@ function Portal({ session, signOut, updateUser }) {
 function App() {
   const [session, setSession] = useState(null);
   const signOut = React.useCallback(() => setSession(null), []);
+  if (session?.user.role === 'PLACEMENT_OFFICER') return <OfficerPortal session={session} request={request} signOut={signOut}/>;
   if (session) return <Portal session={session} signOut={signOut} updateUser={user => setSession({ ...session, user })}/>;
   return <main className="signin">
     <section className="panel">
       <p className="eyebrow">Placement Cell</p>
-      <h1>Administrator sign-in</h1>
+      <h1>Placement portal sign-in</h1>
       <Form fields={[[ 'email', 'Email', 'email' ], [ 'password', 'Password', 'password' ]]} button="Sign in" onSave={async body => {
         const next = await request('auth/login', null, 'POST', body);
-        if (next.user.role !== 'ADMIN') throw new Error('Administrator access required');
+        if (!['ADMIN', 'PLACEMENT_OFFICER'].includes(next.user.role)) throw new Error('Administrator or placement officer access required');
         setSession(next);
       }}/>
     </section>
