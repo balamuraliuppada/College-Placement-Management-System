@@ -1,0 +1,65 @@
+services:
+  mongodb:
+    image: mongo:8.0.12
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-local-dev-root-only}
+      MONGO_INITDB_DATABASE: college_placement_db
+      MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD:-local-dev-app-only}
+    volumes:
+      - database:/data/db
+      - ./database/initialization:/docker-entrypoint-initdb.d:ro
+    networks: [database]
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --username placement --password \"$$MONGO_APP_PASSWORD\" --authenticationDatabase college_placement_db --eval 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)' college_placement_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  backend:
+    build:
+      context: ./backend
+      target: development
+    environment:
+      NODE_ENV: development
+      MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD:-local-dev-app-only}
+    ports: ["127.0.0.1:5000:5000"]
+    volumes:
+      - ./backend:/app
+      - backend_modules:/app/node_modules
+      - resumes:/data/resumes
+    networks: [app, database]
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/api/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+  frontend:
+    build:
+      context: ./frontend
+      target: development
+    ports: ["127.0.0.1:5173:5173"]
+    volumes:
+      - ./frontend:/app
+      - frontend_modules:/app/node_modules
+    networks: [app]
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+volumes:
+  database:
+  resumes:
+  backend_modules:
+  frontend_modules:
+networks:
+  app:
+  database:
+    internal: true
