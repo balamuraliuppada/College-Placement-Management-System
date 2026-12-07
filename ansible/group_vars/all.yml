@@ -1,0 +1,12 @@
+---
+placement_repo: "{{ playbook_dir | dirname }}"
+placement_install_docker: false
+placement_packages: [ca-certificates, curl, git, docker.io, docker-compose-v2]
+placement_compose_mode: development
+placement_compose_project: college-placement-management-system
+placement_rebuild: false
+placement_health_url: "{{ 'http://127.0.0.1:8080/api/ready' if placement_compose_mode == 'production' else 'http://127.0.0.1:5173/api/ready' }}"
+placement_minikube_profile: minikube
+placement_backend_image: placement-backend:local
+placement_frontend_image: placement-frontend:local
+placement_rollout_timeout: 240s

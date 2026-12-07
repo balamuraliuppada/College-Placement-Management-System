@@ -152,3 +152,7 @@ docker compose -p placement-browser-test -f docker-compose.yml -f docker-compose
 docker compose -p placement-browser-test -f docker-compose.yml -f docker-compose.test.yml -f docker-compose.image-dev.yml -f docker-compose.browser.yml --profile browser run --rm --build browser
 docker compose -p placement-browser-test -f docker-compose.yml -f docker-compose.test.yml -f docker-compose.image-dev.yml -f docker-compose.browser.yml --profile browser stop
 ```
+
+## DevOps review
+
+See [the DevOps guide](docs/DEVOPS_GUIDE.md) for the GitHub-backed Jenkins jobs, isolated CI, email setup, local Minikube deployment, and Ansible playbooks.

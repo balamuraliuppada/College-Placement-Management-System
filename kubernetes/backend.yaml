@@ -1,0 +1,87 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: college-placement
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: placement-backend
+  template:
+    metadata:
+      labels:
+        app: placement-backend
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+      initContainers:
+        - name: resume-permissions
+          image: placement-backend:local
+          imagePullPolicy: Never
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+          command: [sh, -ec, 'chown 1000:1000 /data/resumes && chmod 0770 /data/resumes']
+          volumeMounts:
+            - name: resumes
+              mountPath: /data/resumes
+      containers:
+        - name: backend
+          image: placement-backend:local
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 5000
+          env:
+            - name: NODE_ENV
+              valueFrom:
+                configMapKeyRef:
+                  name: placement-config
+                  key: NODE_ENV
+            - name: PUBLIC_APP_ORIGIN
+              valueFrom:
+                configMapKeyRef:
+                  name: placement-config
+                  key: PUBLIC_APP_ORIGIN
+            - name: MONGO_APP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: placement-secrets
+                  key: MONGO_APP_PASSWORD
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: placement-secrets
+                  key: JWT_SECRET
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /api/ready
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+          volumeMounts:
+            - name: resumes
+              mountPath: /data/resumes
+      volumes:
+        - name: resumes
+          persistentVolumeClaim:
+            claimName: placement-resumes

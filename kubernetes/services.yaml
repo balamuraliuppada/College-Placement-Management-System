@@ -1,0 +1,39 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongodb
+  namespace: college-placement
+spec:
+  clusterIP: None
+  selector:
+    app: placement-mongodb
+  ports:
+    - name: mongo
+      port: 27017
+      targetPort: mongo
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  namespace: college-placement
+spec:
+  selector:
+    app: placement-backend
+  ports:
+    - name: http
+      port: 5000
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  namespace: college-placement
+spec:
+  selector:
+    app: placement-frontend
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

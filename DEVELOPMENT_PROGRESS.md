@@ -92,3 +92,11 @@ The initial checkpoint established the infrastructure for the administration wor
 - The final backend suite passed after adding account reactivation checks. Existing sessions and reset links are invalidated when account security details change. The latest Vite production asset build passed, and both production images built successfully.
 - Known limitations: real SMTP delivery and a public TLS proxy require deployment credentials and configuration. Audit entries and notification delivery still follow the main database mutation, so a failure after the primary write can require reconciliation. Individual browser controls beyond the covered scenarios need an exhaustive accessibility and interaction audit.
 - The first Playwright run against Vite passed the recruiter case and timed out on the three other roles. Server logs showed that login could exceed the original five-second assertion timeout. The test now awaits the login response and runs against prebuilt Nginx assets with longer deadlines.
+
+## DevOps review configuration
+
+- Added a GitHub-backed Jenkins Declarative pipeline and Freestyle setup guide, Compose-isolated CI, local production image builds, configurable Email Extension notifications, and opt-in Minikube deployment.
+- Added Kubernetes workloads, services, health probes, authenticated MongoDB storage, a private resume claim and a Secret template. Backend replicas are fixed at one with Recreate rollouts.
+- Added Ubuntu and WSL2 Ansible setup, Compose deployment, and Minikube deployment playbooks with health verification.
+- Lightweight validation passed for Bash syntax, the CI and production Compose configurations, local Kubernetes manifest rendering and image substitution, and all four Ansible YAML files. Jenkins, SMTP delivery, Minikube rollouts, and Ansible playbook execution remain manual verification steps.
+- No app files were changed. No application builds, full regression or browser tests, deployments, or volume deletion were performed for this configuration milestone.

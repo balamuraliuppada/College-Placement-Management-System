@@ -1,0 +1,28 @@
+---
+- name: Prepare an Ubuntu or WSL2 deployment host
+  hosts: placement
+  gather_facts: true
+  tasks:
+    - name: Check the target operating system
+      ansible.builtin.assert:
+        that: ansible_facts.distribution == 'Ubuntu'
+        fail_msg: Run this playbook on Ubuntu, including Ubuntu under WSL2.
+
+    - name: Optionally install Ubuntu Docker and Compose packages
+      become: true
+      ansible.builtin.apt:
+        name: "{{ placement_packages }}"
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+      when: placement_install_docker | bool
+
+    - name: Verify Docker daemon access
+      ansible.builtin.command:
+        argv: [docker, info]
+      changed_when: false
+
+    - name: Verify Docker Compose
+      ansible.builtin.command:
+        argv: [docker, compose, version]
+      changed_when: false

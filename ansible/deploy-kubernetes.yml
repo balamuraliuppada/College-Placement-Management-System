@@ -1,0 +1,20 @@
+---
+- name: Deploy the local images to Minikube
+  hosts: minikube
+  gather_facts: false
+  environment:
+    MINIKUBE_PROFILE: "{{ placement_minikube_profile }}"
+    ROLLOUT_TIMEOUT: "{{ placement_rollout_timeout }}"
+  tasks:
+    - name: Apply Kubernetes resources and wait for the database and backend
+      ansible.builtin.command:
+        argv: [bash, scripts/kubernetes.sh, deploy, "{{ placement_backend_image }}", "{{ placement_frontend_image }}"]
+        chdir: "{{ placement_repo }}"
+      register: placement_deploy
+      changed_when: placement_deploy.stdout is search('(?m) (created|configured)$')
+
+    - name: Verify rollout health and the frontend readiness endpoint
+      ansible.builtin.command:
+        argv: [bash, scripts/kubernetes.sh, verify]
+        chdir: "{{ placement_repo }}"
+      changed_when: false

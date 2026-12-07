@@ -1,0 +1,46 @@
+---
+- name: Deploy the existing Docker Compose application
+  hosts: placement
+  gather_facts: false
+  vars:
+    compose_file: "{{ 'docker-compose.prod.yml' if placement_compose_mode == 'production' else 'docker-compose.yml' }}"
+    required_production_env: [MONGO_ROOT_PASSWORD, MONGO_APP_PASSWORD, JWT_SECRET, PUBLIC_APP_ORIGIN]
+  tasks:
+    - name: Validate deployment options
+      ansible.builtin.assert:
+        that:
+          - placement_compose_mode in ['development', 'production']
+          - placement_compose_project is match('^[a-z0-9][a-z0-9_-]*$')
+          - placement_compose_mode != 'production' or placement_compose_project != 'college-placement-management-system'
+
+    - name: Require production secrets and origin in the controller environment
+      ansible.builtin.assert:
+        that: lookup('ansible.builtin.env', item) | length > 0
+        fail_msg: Supply all required production variables to the Ansible controller.
+      loop: "{{ required_production_env }}"
+      when: placement_compose_mode == 'production'
+      no_log: true
+
+    - name: Start or update the application without discarding volumes
+      ansible.builtin.command:
+        argv: "{{ ['docker', 'compose', '--ansi', 'never', '-p', placement_compose_project, '-f', compose_file, 'up', '-d', '--wait', '--wait-timeout', '180'] + (['--build'] if placement_rebuild | bool else []) }}"
+        chdir: "{{ placement_repo }}"
+      environment: "{{ {} if placement_compose_mode == 'development' else {
+        'MONGO_ROOT_PASSWORD': lookup('ansible.builtin.env', 'MONGO_ROOT_PASSWORD'),
+        'MONGO_APP_PASSWORD': lookup('ansible.builtin.env', 'MONGO_APP_PASSWORD'),
+        'JWT_SECRET': lookup('ansible.builtin.env', 'JWT_SECRET'),
+        'PUBLIC_APP_ORIGIN': lookup('ansible.builtin.env', 'PUBLIC_APP_ORIGIN')
+        } }}"
+      register: compose_up
+      changed_when: (compose_up.stdout ~ compose_up.stderr) is search('(?im)(created|recreated|started|building)')
+      no_log: true
+
+    - name: Verify readiness through the frontend proxy
+      ansible.builtin.uri:
+        url: "{{ placement_health_url }}"
+        return_content: true
+        timeout: 8
+      register: placement_health
+      until: placement_health.status | default(0) == 200 and (placement_health.json | default({})).get('success', false)
+      retries: 15
+      delay: 3

@@ -1,0 +1,35 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  namespace: college-placement
+spec:
+  # Leave replicas unspecified so applying an image update preserves manual scaling.
+  selector:
+    matchLabels:
+      app: placement-frontend
+  template:
+    metadata:
+      labels:
+        app: placement-frontend
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: frontend
+          image: placement-frontend:local
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8080
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /api/ready
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 6
