@@ -8,7 +8,7 @@ publicRoutes.get('/overview', async (_req, res) => {
   const [settings, departmentCount, companies, registered, selected, accepted] = await Promise.all([
     SystemSettings.findById('college').select('collegeName contactEmail').lean(),
     Department.countDocuments({ archived: false }),
-    Company.find({ archived: false }).select('name industry website').lean(),
+    Company.find({ archived: false }).select('name industry website +logo').lean(),
     User.countDocuments({ role: 'STUDENT', active: true }),
     Application.distinct('student', { status: 'SELECTED' }),
     Application.distinct('student', { status: 'SELECTED', offerResponse: 'ACCEPTED' }),
@@ -26,7 +26,9 @@ publicRoutes.get('/overview', async (_req, res) => {
     statistics: { activeStudents: registered, departments: departmentCount, recruitingCompanies: recruiting.length,
       selectedStudents: selected.length, acceptedStudents: accepted.length },
     sampleData: companies.some(company => company.name.endsWith(' (Synthetic)')),
-    companies: recruiting.map(id => companiesById.get(String(id))).filter(Boolean),
+    companies: recruiting.map(id => companiesById.get(String(id))).filter(Boolean).map(company => ({
+      ...company, logo: /^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(company.logo ?? '') ? company.logo : undefined,
+    })),
     upcoming: drives.map(drive => ({ ...drive, company: companiesById.get(String(drive.company))?.name })),
   } });
 });

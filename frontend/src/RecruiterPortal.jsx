@@ -1,7 +1,10 @@
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Feedback, Loading } from './PlacementUI.jsx';
+import { sectionPath } from './DashboardLayout.jsx';
 import React, { useEffect, useState } from 'react';
 import { Editor, date, driveFields, field } from './PlacementEditor.jsx';
 
-const sections = { dashboard: 'Overview', companies: 'Company profiles', drives: 'Placement drives',
+export const recruiterPages = { dashboard: 'Overview', companies: 'Company profiles', drives: 'Placement drives',
   applications: 'Applicants', interviews: 'Interview calendar', announcements: 'Announcements', notifications: 'Notifications' };
 const applicationStatuses = ['APPLIED', 'SHORTLISTED', 'SELECTED', 'REJECTED', 'WITHDRAWN'];
 const driveStatuses = ['DRAFT', 'SUBMITTED', 'APPROVED', 'PUBLISHED', 'CLOSED', 'CANCELLED'];
@@ -18,12 +21,13 @@ function fileData(file) {
   });
 }
 
-export function RecruiterPortal({ session, request, signOut }) {
-  const [section, setSection] = useState('dashboard');
+export function RecruiterPortal({ session, request, signOut, section }) {
+  const changeRoute = useNavigate();
+  const [searchParams] = useSearchParams();
   const [catalog, setCatalog] = useState(null);
   const [data, setData] = useState(null);
   const [page, setPage] = useState(1);
-  const [filters, setFilters] = useState({});
+  const [filters, setFilters] = useState(() => Object.fromEntries(searchParams));
   const [editor, setEditor] = useState(null);
   const [candidate, setCandidate] = useState(null);
   const [error, setError] = useState('');
@@ -56,14 +60,7 @@ export function RecruiterPortal({ session, request, signOut }) {
   }
 
   function navigate(next, criteria = {}) {
-    setSection(next);
-    setData(null);
-    setFilters(criteria);
-    setPage(1);
-    setEditor(null);
-    setCandidate(null);
-    setError('');
-    setNotice('');
+    changeRoute({ pathname: sectionPath('recruiter', next), search: new URLSearchParams(criteria).toString() });
   }
 
   async function perform(action, message, reload = true) {
@@ -143,22 +140,15 @@ export function RecruiterPortal({ session, request, signOut }) {
       field('note', 'Notes for the placement officer', 'note')],
   }[editor.type];
 
-  return <div className="portal">
-    <aside><div className="brand">Placement Cell</div><p className="small text-white-50">Recruiter portal</p>
-      <nav aria-label="Recruiter portal">{Object.entries(sections).map(([key, name]) =>
-        <button key={key} className={key === section ? 'selected' : ''} aria-current={key === section ? 'page' : undefined} onClick={() => navigate(key)}>{name}</button>)}</nav>
-    </aside>
-    <div className="workspace">
-      <header><span>{session.user.name} · {session.user.email}</span><button className="btn btn-outline-secondary btn-sm" onClick={signOut}>Sign out</button></header>
-      <main aria-busy={busy}>
-        <div className="section-heading"><h1>{sections[section]}</h1>
+  return <>
+        <div className="section-heading"><h1>{recruiterPages[section]}</h1>
           {section === 'drives' && companies.length > 0 && <button className="btn btn-primary" onClick={() => setEditor({ type: 'drive' })}>New drive</button>}
           {section === 'applications' && <button className="btn btn-outline-primary" disabled={busy} onClick={() =>
             perform(() => download('recruiter/selected.csv?' + new URLSearchParams(filters.drive ? { drive: filters.drive } : {}), 'selected-candidates.csv'), null, false)}>Export selected candidates</button>}
         </div>
-        {error && <p className="text-danger" role="alert">{error}</p>}
-        {notice && <p className="text-success" role="status">{notice}</p>}
-        {(section === 'companies' ? !catalog : !data) && !error && <p role="status">Loading…</p>}
+        <Feedback error>{error}</Feedback>
+        <Feedback>{notice}</Feedback>
+        {(section === 'companies' ? !catalog : !data) && !error && <Loading/>}
         {editor && <Editor key={editor.type + (editor.record?._id ?? '') + (editor.interview?._id ?? '')}
           fields={fields} busy={busy} record={['company', 'drive'].includes(editor.type) ? editor.record : undefined}
           title={{ company: 'Edit company profile', drive: editor.record ? 'Edit drive draft' : 'Create drive draft',
@@ -273,7 +263,5 @@ export function RecruiterPortal({ session, request, signOut }) {
           <span>Page {data.page}</span>
           <button className="btn btn-outline-secondary btn-sm" disabled={page * data.limit >= data.total} onClick={() => setPage(page + 1)}>Next</button>
         </div>}
-      </main>
-    </div>
-  </div>;
+      </>;
 }

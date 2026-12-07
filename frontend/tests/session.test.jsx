@@ -13,15 +13,15 @@ function renderPage(path) {
 
 test('a signed-out visit to a private portal returns to sign-in', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ message: 'Sign in' }, 401)));
-  renderPage('/admin');
-  expect(await screen.findByRole('heading', { name: 'Placement portal sign-in' })).toBeTruthy();
+  renderPage('/admin/users');
+  expect(await screen.findByRole('heading', { name: 'Administrator sign in' })).toBeTruthy();
 });
 
 test('invalid login displays the API message', async () => {
   const fetch = vi.fn().mockImplementation(async () => json({ message: 'Invalid email or password' }, 401));
   vi.stubGlobal('fetch', fetch);
-  renderPage('/');
-  await screen.findByRole('heading', { name: 'Placement portal sign-in' });
+  renderPage('/login/student');
+  await screen.findByRole('heading', { name: 'Student sign in' });
   fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'student@example.test' } });
   fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'incorrect-password' } });
   fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
@@ -31,7 +31,7 @@ test('invalid login displays the API message', async () => {
 
 test('registration opens a shareable form and theme persists', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({}, 401)));
-  renderPage('/');
+  renderPage('/login/student');
   fireEvent.click(await screen.findByRole('link', { name: 'Register as a student' }));
   expect(await screen.findByRole('heading', { name: 'Student registration' })).toBeTruthy();
   expect(screen.getByLabelText('Full name')).toBeTruthy();
@@ -60,7 +60,7 @@ test('student opportunity buttons reflect backend eligibility and submit only th
   });
   vi.stubGlobal('fetch', fetch);
   renderPage('/student');
-  fireEvent.click(await screen.findByRole('button', { name: 'Opportunities' }));
+  fireEvent.click(await screen.findByRole('link', { name: 'Opportunities' }));
   expect(await screen.findByText('CGPA is below the minimum')).toBeTruthy();
   const [blocked, allowed] = screen.getAllByRole('button', { name: 'Apply', exact: true });
   expect(blocked.disabled).toBe(true);
@@ -75,4 +75,32 @@ test('unknown URLs show a page-not-found screen with a working home link', async
   renderPage('/unrecognized');
   expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Go to placement home' }).getAttribute('href')).toBe('/home');
+});
+
+test('the homepage opens dedicated role selection even when statistics are unavailable', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response('Proxy unavailable', { status: 502 })));
+  renderPage('/');
+  expect(await screen.findByRole('heading', { name: 'College Placement Cell' })).toBeTruthy();
+  expect((await screen.findByRole('alert')).textContent).toContain('Placement information could not be loaded');
+  fireEvent.click(screen.getAllByRole('link', { name: 'Portal Login' })[0]);
+  expect(await screen.findByRole('heading', { name: 'Choose your portal' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('link', { name: /Placement Officer/ }));
+  expect(await screen.findByRole('heading', { name: 'Placement Officer sign in' })).toBeTruthy();
+});
+
+test('a mismatched role never opens a dashboard, even with a legacy login response', async () => {
+  const fetch = vi.fn(async url => {
+    if (url.endsWith('/auth/login')) return json({ data: { user: { role: 'RECRUITER' }, accessToken: 'wrong-role' } });
+    if (url.endsWith('/auth/logout')) return json({ data: {} });
+    return json({}, 401);
+  });
+  vi.stubGlobal('fetch', fetch);
+  renderPage('/login/student');
+  await screen.findByRole('heading', { name: 'Student sign in' });
+  fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'recruiter@example.test' } });
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'account-password' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+  expect((await screen.findByRole('alert')).textContent).toContain('different portal');
+  expect(fetch.mock.calls.some(([url]) => url.endsWith('/auth/logout'))).toBe(true);
+  expect(screen.queryByRole('navigation', { name: 'Recruiter portal' })).toBeNull();
 });
