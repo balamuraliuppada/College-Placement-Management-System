@@ -1,8 +1,9 @@
+import { Feedback, Loading } from './PlacementUI.jsx';
 import { ReportChart } from './ReportChart.jsx';
 import React, { useEffect, useState } from 'react';
 import { Editor, date, driveFields, field, list, number } from './PlacementEditor.jsx';
 
-const titles = { dashboard: 'Overview', companies: 'Companies', drives: 'Placement drives', students: 'Students', announcements: 'Announcements', applications: 'Applications', interviews: 'Interview calendar', reports: 'Reports' };
+export const officerPages = { dashboard: 'Overview', companies: 'Companies', drives: 'Placement drives', students: 'Students', announcements: 'Announcements', applications: 'Applications', interviews: 'Interview calendar', reports: 'Reports' };
 
 function ReportBreakdown({ report }) {
   const [view, setView] = useState('departments');
@@ -34,8 +35,7 @@ function ReportBreakdown({ report }) {
 }
 
 
-export function OfficerPortal({ session, request, signOut }) {
-  const [section, setSection] = useState('dashboard');
+export function OfficerPortal({ session, request, signOut, section }) {
   const [catalog, setCatalog] = useState(null);
   const [data, setData] = useState(null);
   const [page, setPage] = useState(1);
@@ -67,15 +67,6 @@ export function OfficerPortal({ session, request, signOut }) {
     return () => { live = false; };
   }, [path, filters, page, token, revision]);
 
-  function navigate(next) {
-    setSection(next);
-    setPage(1);
-    setFilters({});
-    setData(null);
-    setEditor(null);
-    setEligibility(null);
-    setError('');
-  }
   async function perform(action, reload = true) {
     if (busy) return;
     setBusy(true);
@@ -157,20 +148,13 @@ export function OfficerPortal({ session, request, signOut }) {
     }, false);
   }
 
-  return <div className="portal">
-    <aside><div className="brand">Placement Cell</div><p className="small text-white-50">Placement office</p>
-      <nav aria-label="Placement office">{Object.entries(titles).map(([key, title]) =>
-        <button key={key} className={key === section ? 'selected' : ''} onClick={() => navigate(key)}>{title}</button>)}</nav>
-    </aside>
-    <div className="workspace">
-      <header><span>{session.user.name}</span><button className="btn btn-outline-secondary btn-sm" onClick={signOut}>Sign out</button></header>
-      <main>
-        <div className="section-heading"><h1>{titles[section]}</h1>
+  return <>
+        <div className="section-heading"><h1>{officerPages[section]}</h1>
           {fields[section] && catalog && <button disabled={busy} className="btn btn-primary" onClick={create}>Add record</button>}
           {['dashboard', 'reports'].includes(section) && data && <button className="btn btn-outline-primary" onClick={() => window.print()}>Print report</button>}
         </div>
-        {error && <p role="alert" className="text-danger">{error}</p>}
-        {!data && !error && <p role="status">Loading…</p>}
+        <Feedback error>{error}</Feedback>
+        {!data && !error && <Loading/>}
         {editor && <Editor busy={busy} key={(editor.record?._id ?? 'new') + !!editor.review} title={editor.review ? 'Review profile' : editor.schedule ? 'Schedule interview' : editor.record ? 'Edit record' : 'New record'}
           fields={editor.review ? reviewFields : editor.schedule ? [field('round', 'Selection round', 'select', editor.record.drive.rounds.map(value => [value, value])), date('startsAt', 'Start time'), field('location', 'Location or meeting details')] : fields[section]} record={editor.review ? {} : editor.record} submit={submit} cancel={() => setEditor(null)}/>}
         {section === 'dashboard' && data?.upcoming && <>
@@ -183,10 +167,16 @@ export function OfficerPortal({ session, request, signOut }) {
           </section>
           <section className="panel"><h2>Upcoming drives</h2>{data.upcoming.length ? <ul>{data.upcoming.map(row => <li key={row._id}>{row.title} · {new Date(row.driveDate).toLocaleString()}</li>)}</ul> : <p>No upcoming drives.</p>}</section>
           <section className="panel"><h2>Department verification and selections</h2>{data.departments.length ? <ul>{data.departments.map(row => <li key={row._id}>{row.name} · {row.verified} of {row.total} verified · {row.selected} selected</li>)}</ul> : <p>No academic profiles.</p>}</section>
+          <section className="panel"><h2>Application status</h2>
+            <ReportChart type="doughnut" values={Object.fromEntries(data.applicationGroups.map(row => [row._id, row.count]))} label="Applications by status"/>
+            {data.applicationGroups.length ? <ul>{data.applicationGroups.map(row => <li key={row._id}>{row._id} · {row.count}</li>)}</ul> : <p>No applications recorded.</p>}
+          </section>
           <section className="panel"><h2>Selected applications by company</h2>
+            <ReportChart values={Object.fromEntries(data.companySelections.map(row => [row.name, row.count]))} label="Selected applications by company"/>
             {data.companySelections.length ? <ul>{data.companySelections.map(row => <li key={row.name}>{row.name} · {row.count}</li>)}</ul> : <p>No selected applications.</p>}
           </section>
           <section className="panel"><h2>Monthly selections</h2>
+            <ReportChart type="line" values={Object.fromEntries(data.monthlySelections.map(row => [row.month, row.count]))} label="Monthly placement selections"/>
             {data.monthlySelections.length ? <ul>{data.monthlySelections.map(row => <li key={row.month}>{row.month} · {row.count}</li>)}</ul> : <p>No selected applications.</p>}
           </section>
           <section className="panel"><h2>Recent activity</h2>{data.recentActivity.length ? <ul>{data.recentActivity.map(row => <li key={row._id}>{row.action} · {row.actorEmail}</li>)}</ul> : <p>No activity recorded.</p>}</section>
@@ -288,9 +278,7 @@ export function OfficerPortal({ session, request, signOut }) {
           {eligibility.records.length ? <ul>{eligibility.records.map(row => <li key={row.rollNumber}>{row.name} · {row.rollNumber} · {row.eligible ? 'Eligible' : row.reasons.join('; ')}</li>)}</ul> : <p>No academic profiles.</p>}
           <Pager data={eligibility} setPage={page => showEligibility(eligibility.record, page)}/>
         </section>}
-      </main>
-    </div>
-  </div>;
+      </>;
 }
 
 function Pager({ data, setPage }) {

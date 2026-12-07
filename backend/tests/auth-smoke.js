@@ -23,7 +23,11 @@ const auth = async response => {
   return { cookie: cookie.split(';')[0], accessToken: data.accessToken };
 };
 assert.equal((await post('student/register', { name: 'Auth Test Student', email, password })).status, 201);
-const first = await auth(await post('auth/login', { email, password }, csrf));
+const mismatch = await post('auth/login', { email, password, portalRole: 'ADMIN' }, csrf);
+assert.equal(mismatch.status, 403);
+assert.equal(mismatch.headers.get('set-cookie'), null);
+assert.equal((await mismatch.json()).code, 'PORTAL_ROLE_MISMATCH');
+const first = await auth(await post('auth/login', { email, password, portalRole: 'STUDENT' }, csrf));
 assert.equal((await post('auth/refresh', undefined, { Cookie: first.cookie })).status, 403);
 assert.equal((await post('auth/refresh', undefined, { ...csrf, Origin: 'https://untrusted.example.test', Cookie: first.cookie })).status, 403);
 const second = await auth(await post('auth/refresh', undefined, { ...csrf, Cookie: first.cookie }));
