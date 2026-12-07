@@ -107,6 +107,7 @@ async function main() {
   const passwordHashes = new Map();
   async function account(key, name, role, accountPassword = password) {
     const email = staffEmails[key] ?? demoEmail(key);
+    const localDemoCredentials = localCredentials && Boolean(staffEmails[key]);
     let existing = await User.findById(id(key));
     if (existing && existing.role === role && existing.email === demoEmail(key) && email !== existing.email) {
       existing = await User.findOneAndUpdate({ _id: existing._id, email: existing.email, role }, {
@@ -117,10 +118,10 @@ async function main() {
     if (existing && !seedOptions.has('--reset-passwords')) return existing;
     if (!passwordHashes.has(accountPassword)) passwordHashes.set(accountPassword, await bcrypt.hash(accountPassword, 12));
     const hash = passwordHashes.get(accountPassword);
-    const record = existing ?? await insert(User, key, { name, role, email, passwordHash: hash });
+    const record = existing ?? await insert(User, key, { name, role, email, passwordHash: hash, localDemoCredentials });
     if (seedOptions.has('--reset-passwords')) {
       await User.updateOne({ _id: record._id, email, role }, {
-        $set: { passwordHash: hash }, $inc: { tokenVersion: 1 },
+        $set: { passwordHash: hash, localDemoCredentials }, $inc: { tokenVersion: 1 },
         $unset: { passwordResetDigest: 1, passwordResetExpiresAt: 1 },
       }, { timestamps: false });
     }

@@ -7,6 +7,7 @@ export const User = model('User', new Schema({
   name: { type: String, required: true },
   email: { type: String, required: true, unique: true },
   passwordHash: { type: String, required: true, select: false },
+  localDemoCredentials: { type: Boolean, select: false },
   role: { type: String, enum: roles, required: true },
   active: { type: Boolean, default: true },
   tokenVersion: { type: Number, default: 0 },

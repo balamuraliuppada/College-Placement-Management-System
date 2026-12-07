@@ -24,7 +24,7 @@ const localDemoAccounts = new Set([
   'officer@cpms.in',
   'officer2@cpms.in',
 ]);
-const localDemoLoginEnabled = process.env.NODE_ENV === 'development' && process.env.CPMS_LOCAL_DEMO_LOGIN === '1';
+const development = process.env.NODE_ENV === 'development';
 const publicUser = ({ _id, name, email, role, active }) => ({ _id, name, email, role, active });
 
 function readCookie(req) {
@@ -79,18 +79,17 @@ export function authenticationRoutes({ secret, send, fail, parse }) {
         if (Boolean(input.email) === Boolean(input.rollNumber)) {
           context.addIssue({ code: 'custom', message: 'Enter either your email or your roll number' });
         }
-        const isLocalDemoAccount = localDemoLoginEnabled && localDemoAccounts.has(input.email);
-        if (isLocalDemoAccount && Buffer.byteLength(input.password) >= 1 && Buffer.byteLength(input.password) <= 72) return;
-        const validation = password.safeParse(input.password);
-        if (!validation.success) {
-          context.addIssue({ code: 'custom', path: ['password'], message: validation.error.issues[0].message });
+        if (Buffer.byteLength(input.password) < 1 || Buffer.byteLength(input.password) > 72) {
+          context.addIssue({ code: 'custom', path: ['password'], message: 'Enter a password within 72 UTF-8 bytes' });
         }
       });
     const input = parse(loginInput, req.body);
     const studentRoll = input.rollNumber ?? (input.email?.includes('@') ? null : input.email);
     const profile = studentRoll ? await Student.findOne({ rollNumber: studentRoll }).select('user').lean() : null;
     const user = profile ? await User.findOne({ _id: profile.user, role: 'STUDENT' }).select('+passwordHash')
-      : input.email?.includes('@') ? await User.findOne({ email: input.email }).select('+passwordHash') : null;
+      : input.email?.includes('@') ? await User.findOne({ email: input.email }).select('+passwordHash +localDemoCredentials') : null;
+    const isLocalDemoAccount = development && user?.localDemoCredentials === true && localDemoAccounts.has(user.email);
+    if (!isLocalDemoAccount) parse(password, input.password);
     const valid = await bcrypt.compare(input.password, user?.passwordHash ?? fallbackHash);
     if (!valid || !user?.active || !roles.includes(user.role)) fail(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
     if (input.portalRole && input.portalRole !== user.role) {
