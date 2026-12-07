@@ -1,6 +1,9 @@
+import { Link } from 'react-router-dom';
+import { Icon } from './PlacementUI.jsx';
+import { ConfirmDialog, Feedback, Loading } from './PlacementUI.jsx';
 import React, { useEffect, useState } from 'react';
 
-const sections = {
+export const studentPages = {
   dashboard: 'Overview', profile: 'My profile', opportunities: 'Opportunities',
   applications: 'Applications', offers: 'Offers', calendar: 'Calendar', announcements: 'Announcements',
   notifications: 'Notifications', settings: 'Account settings',
@@ -156,8 +159,7 @@ function Applications({ data, section, act }) {
   </article>);
 }
 
-export function StudentPortal({ session, request, signOut, updateUser }) {
-  const [section, setSection] = useState('dashboard');
+export function StudentPortal({ session, request, signOut, updateUser, section }) {
   const [data, setData] = useState(undefined);
   const [catalog, setCatalog] = useState(null);
   const [picture, setPicture] = useState('');
@@ -166,6 +168,7 @@ export function StudentPortal({ session, request, signOut, updateUser }) {
   const [revision, refresh] = useState(0);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [confirmation, setConfirmation] = useState(null);
   const [busy, setBusy] = useState(false);
   const token = session.accessToken;
 
@@ -189,14 +192,6 @@ export function StudentPortal({ session, request, signOut, updateUser }) {
     return () => { live = false; };
   }, [section, page, filters, revision, token, request, signOut]);
 
-  function navigate(next) {
-    setData(undefined);
-    setPage(1);
-    setFilters({});
-    setError('');
-    setMessage('');
-    setSection(next);
-  }
 
   async function perform(operation, success, reload = true) {
     if (busy) return;
@@ -217,29 +212,37 @@ export function StudentPortal({ session, request, signOut, updateUser }) {
 
   function act(record, action, response) {
     const prompt = action === 'withdraw' ? 'Withdraw this application?' : label(response) + ' this offer?';
-    if (window.confirm(prompt)) perform(() => request('student/applications/' + record._id + '/' + action, token, 'POST',
-      response ? { response } : undefined), action === 'withdraw' ? 'Application withdrawn.' : 'Offer response saved.');
+    const withdraw = action === 'withdraw';
+    setConfirmation({ prompt, title: withdraw ? 'Withdraw application' : 'Respond to offer',
+      label: withdraw ? 'Withdraw application' : response === 'ACCEPTED' ? 'Accept offer' : 'Decline offer',
+      run: () => perform(() => request('student/applications/' + record._id + '/' + action, token, 'POST',
+        response ? { response } : undefined), withdraw ? 'Application withdrawn.' : 'Offer response saved.'),
+    });
   }
 
   const groups = Object.fromEntries(data?.groups?.map(group => [group._id, group.count]) ?? []);
-  return <div className="portal">
-    <aside><div className="brand">Placement Cell</div><p className="small text-white-50">Student portal</p>
-      <nav aria-label="Student portal">{Object.entries(sections).map(([key, title]) =>
-        <button key={key} className={key === section ? 'selected' : ''} aria-current={key === section ? 'page' : undefined} onClick={() => navigate(key)}>{title}</button>)}</nav>
-    </aside>
-    <div className="workspace">
-      <header><span>{session.user.name}</span><button className="btn btn-outline-secondary btn-sm" onClick={signOut}>Sign out</button></header>
-      <main aria-busy={busy}>
-        <div className="section-heading"><h1>{sections[section]}</h1></div>
-        {error && <p role="alert" className="text-danger">{error}</p>}
-        {message && <p role="status" className="text-success">{message}</p>}
-        {section !== 'settings' && data === undefined && !error && <p role="status">Loading…</p>}
+  return <>
+        <div className="section-heading"><h1>{studentPages[section]}</h1></div>
+        <Feedback error>{error}</Feedback>
+        <Feedback>{message}</Feedback>
+        {confirmation && <ConfirmDialog title={confirmation.title} label={confirmation.label}
+          onCancel={() => setConfirmation(null)} onConfirm={() => {
+            setConfirmation(null);
+            void confirmation.run();
+          }}>{confirmation.prompt}</ConfirmDialog>}
+        {section !== 'settings' && data === undefined && !error && <Loading/>}
         {section === 'dashboard' && data && <>
+          <section className="panel student-welcome">
+            <div className="section-heading"><div><h2>Welcome, {session.user.name}</h2>
+              <p className="mb-0">Review your applications, interviews and upcoming drives.</p></div>
+              <Link to="/student/opportunities" className="btn btn-light">Browse opportunities <Icon name="arrow" size={16}/></Link></div>
+          </section>
           <div className="metrics">{[
             ['Profile completion', data.complete + '%'], ['Verification', label(data.verification)],
             ['Eligible opportunities', data.eligible], ['Applications', Object.values(groups).reduce((sum, count) => sum + count, 0)],
             ['Shortlisted', groups.SHORTLISTED ?? 0], ['Selected', groups.SELECTED ?? 0], ['Unread notifications', data.unread], ['Placement status', data.accepted ? 'Offer accepted' : 'No accepted offer'],
-          ].map(([title, value]) => <div className="panel metric" key={title}><span>{title}</span><strong>{value}</strong></div>)}</div>
+          ].map(([title, value]) => <div className="panel metric" key={title}><span>{title}</span><strong>{value}</strong>
+            {title === 'Profile completion' && <progress className="student-progress" aria-label="Academic profile completion" max="100" value={data.complete}/>}</div>)}</div>
           <section className="panel"><h2>Upcoming interviews</h2><Interviews records={data.upcoming}/></section>
           <section className="panel"><h2>Upcoming placement drives</h2>{data.upcomingDrives.length ?
             <ul>{data.upcomingDrives.map(record => <li key={record._id}>{record.title} · {when(record.driveDate)}</li>)}</ul> : <p>No upcoming drives.</p>}</section>
@@ -259,9 +262,12 @@ export function StudentPortal({ session, request, signOut, updateUser }) {
             <button className="btn btn-outline-primary">Search</button>
           </form>
           {data?.records.length === 0 && <p>No matching opportunities.</p>}
-          {data?.records.map(record => <article className="panel" key={record._id}>
-            <h2>{record.title}</h2><p>{record.company?.name} · {record.location} · {label(record.employmentType)} · {record.salaryLpa} LPA</p>
-            <p><strong>{statusLabels[record.eligibility.status]}</strong> · Deadline {when(record.deadline)}</p>
+          <div className="student-job-grid">{data?.records.map(record => <article className="panel student-job" key={record._id}>
+            <div className="job-heading"><span className="role-icon"><Icon name="briefcase"/></span><div>
+              <p className="text-secondary mb-1">{record.company?.name}</p><h2>{record.title}</h2></div></div>
+            <p>{record.location} · {label(record.employmentType)}</p>
+            <p><strong>₹{record.salaryLpa} LPA</strong> · Deadline {when(record.deadline)}</p>
+            <p><span className={'badge ' + (record.eligibility.status === 'ELIGIBLE' ? 'text-bg-success' : 'text-bg-secondary')}>{statusLabels[record.eligibility.status]}</span></p>
             {record.eligibility.reasons.length > 0 && <ul>{record.eligibility.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>}
             <details className="mb-3"><summary>Job details and eligibility</summary>
               <p className="student-pre">{record.description}</p>
@@ -271,7 +277,7 @@ export function StudentPortal({ session, request, signOut, updateUser }) {
             </details>
             <button className="btn btn-primary" disabled={busy || record.eligibility.status !== 'ELIGIBLE'} onClick={() =>
               perform(() => request('recruitment/drives/' + record._id + '/apply', token, 'POST'), 'Application submitted.')}>Apply</button>
-          </article>)}
+          </article>)}</div>
         </>}
         {['applications', 'offers'].includes(section) && data && <Applications data={data} section={section} act={act}/>}
         {section === 'calendar' && data && <>
@@ -316,7 +322,5 @@ export function StudentPortal({ session, request, signOut, updateUser }) {
           <span>Page {data.page}</span>
           <button className="btn btn-outline-secondary btn-sm" disabled={page * data.limit >= data.total} onClick={() => setPage(page + 1)}>Next</button>
         </div>}
-      </main>
-    </div>
-  </div>;
+      </>;
 }

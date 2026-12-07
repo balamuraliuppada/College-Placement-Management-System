@@ -117,7 +117,8 @@ Set `DEMO_SEED_PASSWORD` in your shell to a development-only password of at leas
 docker compose exec -e DEMO_SEED_PASSWORD backend npm run seed
 ```
 
-The development seed creates 100 students, 15 fictional companies, 20 drives, 120 applications, and related interviews, announcements, notifications and results. Sign in using `admin@placement-demo.example.test`, `officer@placement-demo.example.test`, `student@placement-demo.example.test`, or `recruiter@placement-demo.example.test` and the supplied password. The seed retains existing credentials and data when rerun. Development fixtures keep the dates from their first seed run and are visibly synthetic. Public placement information is at http://localhost:5173/home.
+The development seed creates 100 students, 15 fictional companies, 20 drives, 120 applications, and related interviews, announcements, notifications and results. Sign in using `admin@placement-demo.example.test`, `officer@placement-demo.example.test`, `student@placement-demo.example.test`, or `recruiter@placement-demo.example.test` and the supplied password. The seed retains existing credentials and data when rerun. Development fixtures keep the dates from their first seed run and are visibly synthetic. Public placement information is at http://localhost:5173/ and the legacy /home URL.
+Open /login to choose a role. The dedicated sign-in URLs are /login/admin, /login/officer, /login/student and /login/recruiter. Only student registration is public.
 
 ## Sessions and password recovery
 

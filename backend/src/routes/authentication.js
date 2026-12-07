@@ -4,7 +4,7 @@ import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
-import { User } from '../models/administration.js';
+import { roles, User } from '../models/administration.js';
 import { RefreshSession } from '../models/refresh-session.js';
 import { sendPasswordReset } from '../services/reset-mail.js';
 
@@ -61,10 +61,13 @@ export function authenticationRoutes({ secret, send, fail, parse }) {
   }
 
   router.post('/login', checkOrigin, limit(20), async (req, res) => {
-    const input = parse(z.object({ email, password }), req.body);
+    const input = parse(z.object({ email, password, portalRole: z.enum(roles).optional() }), req.body);
     const user = await User.findOne({ email: input.email }).select('+passwordHash');
     const valid = await bcrypt.compare(input.password, user?.passwordHash ?? fallbackHash);
     if (!valid || !user?.active) fail(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
+    if (input.portalRole && input.portalRole !== user.role) {
+      fail(403, 'PORTAL_ROLE_MISMATCH', 'This account belongs to a different portal.');
+    }
     const previous = readCookie(req);
     if (previous) await RefreshSession.deleteOne({ digest: digest(previous) });
     const token = opaque();
