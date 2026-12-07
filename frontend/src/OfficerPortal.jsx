@@ -1,9 +1,13 @@
+import { Link, useLocation } from 'react-router-dom';
+import { DashboardMetrics, DashboardPanel } from './DashboardOverview.jsx';
 import { Feedback, Loading } from './PlacementUI.jsx';
 import { ReportChart } from './ReportChart.jsx';
 import React, { useEffect, useState } from 'react';
 import { Editor, date, driveFields, field, list, number } from './PlacementEditor.jsx';
 
-export const officerPages = { dashboard: 'Overview', companies: 'Companies', drives: 'Placement drives', students: 'Students', announcements: 'Announcements', applications: 'Applications', interviews: 'Interview calendar', reports: 'Reports' };
+export const officerPages = { dashboard: 'Dashboard', announcements: 'Announcements', companies: 'Companies',
+  drives: 'Placement Drives', applications: 'Applications', interviews: 'Interviews', results: 'Results & Offers',
+  reports: 'Reports', students: 'Student Records', settings: 'Settings' };
 
 function ReportBreakdown({ report }) {
   const [view, setView] = useState('departments');
@@ -35,37 +39,50 @@ function ReportBreakdown({ report }) {
 }
 
 
-export function OfficerPortal({ session, request, signOut, section }) {
+export function OfficerPortal({ session, request, signOut, updateUser, section }) {
   const [catalog, setCatalog] = useState(null);
   const [data, setData] = useState(null);
   const [page, setPage] = useState(1);
-  const [filters, setFilters] = useState({});
-  const [editor, setEditor] = useState(null);
+  const location = useLocation();
+  const search = new URLSearchParams(location.search).get('search') ?? '';
+  const driveFilter = new URLSearchParams(location.search).get('drive') ?? '';
+  const [filters, setFilters] = useState(() => ({ ...(search && { search }), ...(driveFilter && { drive: driveFilter }) }));
+  const [candidate, setCandidate] = useState(null);
+  const [editor, setEditor] = useState(() =>
+    ['drives', 'announcements'].includes(section) && new URLSearchParams(location.search).has('new') ? {} : null);
+  const [accountMessage, setAccountMessage] = useState('');
   const [eligibility, setEligibility] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [revision, refresh] = useState(0);
   const token = session.accessToken;
+  const applications = ['applications', 'results'].includes(section);
   const path = section === 'reports' ? 'officer/reports/applications' : ['companies', 'drives'].includes(section) ? 'placement/' + section
-    : ['applications', 'interviews'].includes(section) ? 'recruitment/' + section : 'officer/' + section;
+    : applications ? 'recruitment/applications' : section === 'interviews' ? 'recruitment/interviews' : 'officer/' + section;
 
   function showError(err) {
     if (err.status === 401) signOut();
     else setError(err.message);
   }
   useEffect(() => {
+    if (section === 'settings') return;
     let live = true;
     request('officer/catalog', token).then(value => { if (live) setCatalog(value); })
       .catch(err => { if (live) showError(err); });
     return () => { live = false; };
-  }, [token, revision]);
+  }, [section, token, revision]);
   useEffect(() => {
+    setFilters({ ...(search && { search }), ...(driveFilter && { drive: driveFilter }) });
+    setPage(1);
+  }, [search, driveFilter]);
+  useEffect(() => {
+    if (section === 'settings') return;
     let live = true;
-    const query = new URLSearchParams({ ...filters, page });
+    const query = new URLSearchParams({ ...filters, page, ...(section === 'results' && { results: 'true' }) });
     request(path + '?' + query, token).then(value => { if (live) setData(value); })
       .catch(err => { if (live) showError(err); });
     return () => { live = false; };
-  }, [path, filters, page, token, revision]);
+  }, [path, section, filters, page, token, revision]);
 
   async function perform(action, reload = true) {
     if (busy) return;
@@ -111,15 +128,19 @@ export function OfficerPortal({ session, request, signOut, section }) {
   const fields = {
     companies: [field('name', 'Company name'), field('industry', 'Industry'), field('description', 'Description', 'textarea'),
       field('website', 'Website', 'url'), field('contactEmail', 'Contact email', 'email'),
-      field('recruiter', 'Assigned recruiter', 'optional-select', options(catalog?.recruiters, value => value.name + ' · ' + value.email))],
+      { ...field('logo', 'Company logo (PNG or JPEG, up to 64 KB)', 'file'), accept: 'image/png,image/jpeg' }],
     drives: driveFields(catalog),
     students: [field('user', 'Student account', 'select', options(editor?.record ? [editor.record.user].filter(Boolean) : editor?.accounts, value => value.name + ' · ' + value.email)),
       field('rollNumber', 'Roll number'), field('department', 'Department', 'select', departments), field('batch', 'Batch', 'select', batches),
       number('cgpa', 'CGPA', 0, 10), number('backlogs', 'Backlogs', 0, 100, 1), number('ssc', 'SSC percentage', 0, 100),
       number('intermediate', 'Intermediate percentage', 0, 100), list('skills', 'Skills, comma-separated')],
     announcements: [field('title', 'Title'), field('body', 'Announcement', 'textarea'),
-      field('audience', 'Audience', 'select', [['ALL', 'Everyone'], ['STUDENT', 'Students'], ['RECRUITER', 'Recruiters']])],
+      field('department', 'Department (optional)', 'optional-select', departments),
+      field('batch', 'Academic batch (optional)', 'optional-select', batches),
+      field('priority', 'Priority', 'select', [['NORMAL', 'Normal'], ['IMPORTANT', 'Important']])],
   };
+  const offerFields = [number('offerSalaryLpa', 'Offer salary in INR LPA', 0, 1000), field('offerNote', 'Offer details', 'note')];
+  const interviewFields = [date('startsAt', 'Start time'), field('location', 'Location or meeting details'), field('instructions', 'Instructions', 'note')];
   const reviewFields = [field('verification', 'Decision', 'select', [['VERIFIED', 'Verify'], ['REJECTED', 'Reject']]),
     field('reviewNote', 'Review note (required for rejection)', 'note')];
   const records = data?.records ?? (Array.isArray(data) ? data : []);
@@ -128,7 +149,23 @@ export function OfficerPortal({ session, request, signOut, section }) {
   function submit(body) {
     const id = editor.record?._id;
     return perform(async () => {
-      if (editor.review) {
+      if (editor.offer) {
+        await request(path + '/' + id + '/offer', token, 'PATCH', body);
+      } else if (section === 'companies') {
+        const { logo, ...values } = body;
+        if (logo?.size > 65536) throw new Error('Choose a logo of at most 64 KB.');
+        if (logo?.size) values.logo = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.addEventListener('load', () => resolve(reader.result));
+          reader.addEventListener('error', () => reject(new Error('Could not read the logo.')));
+          reader.readAsDataURL(logo);
+        });
+        await request(path + (id ? '/' + id : ''), token, id ? 'PUT' : 'POST', values);
+      } else if (editor.reschedule) {
+        await request(path + '/' + id, token, 'PATCH', body);
+      } else if (section === 'announcements') {
+        await request(path + (id ? '/' + id : ''), token, id ? 'PUT' : 'POST', { ...body, draft: true });
+      } else if (editor.review) {
         await request(path + '/' + id + '/review', token, 'POST', body);
       } else if (editor.schedule) {
         await request(path + '/' + id + '/interviews', token, 'POST', body);
@@ -149,45 +186,84 @@ export function OfficerPortal({ session, request, signOut, section }) {
   }
 
   return <>
-        <div className="section-heading"><h1>{officerPages[section]}</h1>
+        {section !== 'dashboard' && <div className="section-heading"><h1>{officerPages[section]}</h1>
           {fields[section] && catalog && <button disabled={busy} className="btn btn-primary" onClick={create}>Add record</button>}
           {['dashboard', 'reports'].includes(section) && data && <button className="btn btn-outline-primary" onClick={() => window.print()}>Print report</button>}
-        </div>
+        </div>}
         <Feedback error>{error}</Feedback>
-        {!data && !error && <Loading/>}
-        {editor && <Editor busy={busy} key={(editor.record?._id ?? 'new') + !!editor.review} title={editor.review ? 'Review profile' : editor.schedule ? 'Schedule interview' : editor.record ? 'Edit record' : 'New record'}
-          fields={editor.review ? reviewFields : editor.schedule ? [field('round', 'Selection round', 'select', editor.record.drive.rounds.map(value => [value, value])), date('startsAt', 'Start time'), field('location', 'Location or meeting details')] : fields[section]} record={editor.review ? {} : editor.record} submit={submit} cancel={() => setEditor(null)}/>}
+        {section !== 'settings' && !data && !error && <Loading/>}
+        {section === 'settings' && <section className="panel">
+          <h2>Account details</h2><p>{session.user.email}</p>
+          {accountMessage && <p role="status">{accountMessage}</p>}
+          <form onSubmit={event => {
+            event.preventDefault();
+            const input = Object.fromEntries(new FormData(event.currentTarget));
+            perform(async () => { updateUser(await request('auth/account', token, 'PATCH', input)); setAccountMessage('Name updated.'); }, false);
+          }}>
+            <label className="field"><span>Display name</span><input className="form-control" name="name" required minLength={2} defaultValue={session.user.name}/></label>
+            <button className="btn btn-primary" disabled={busy}>Save name</button>
+          </form>
+          <hr/><h2>Change password</h2>
+          <form onSubmit={event => {
+            event.preventDefault();
+            const input = Object.fromEntries(new FormData(event.currentTarget));
+            perform(async () => { await request('auth/password', token, 'POST', input); await signOut(); }, false);
+          }}>
+            <label className="field"><span>Current password</span><input className="form-control" name="currentPassword" type="password" autoComplete="current-password" required/></label>
+            <label className="field"><span>New password</span><input className="form-control" name="newPassword" type="password" autoComplete="new-password" minLength={10} required/></label>
+            <button className="btn btn-outline-primary" disabled={busy}>Change password and sign out</button>
+          </form>
+        </section>}
+        {editor && catalog && <Editor busy={busy} key={(editor.record?._id ?? 'new') + !!editor.review} title={editor.review ? 'Review profile' : editor.schedule ? 'Schedule interview' : editor.reschedule ? 'Reschedule interview' : editor.offer ? 'Edit placement offer' : editor.record ? 'Edit record' : 'New record'}
+          fields={editor.review ? reviewFields : editor.schedule ? [field('round', 'Selection round', 'select', editor.record.drive.rounds.map(value => [value, value])), ...interviewFields] : editor.reschedule ? interviewFields : editor.offer ? offerFields : fields[section]} record={editor.review ? {} : editor.offer ? { offerSalaryLpa: editor.record.drive?.salaryLpa, ...editor.record } : section === 'announcements' ? { priority: 'NORMAL', ...editor.record } : editor.record} submit={submit} cancel={() => setEditor(null)}/>}
         {section === 'dashboard' && data?.upcoming && <>
-          <div className="metrics">{[['Student accounts', data.registered], ['Academic profiles', data.profiles], ['Verified profiles', data.verified], ['Active companies', data.companies], ['Published drives', data.published],
-            ['Applications', data.applicationGroups.reduce((sum, row) => sum + row.count, 0)],
-            ['Students selected', data.placed], ['Active verified students', data.eligiblePopulation], ['Verified student selection rate', data.selectionRate === null ? 'Unavailable' : data.selectionRate.toFixed(1) + '%']].map(([title, total]) =>
-            <div className="panel metric" key={title}><span>{title}</span><strong>{total}</strong></div>)}</div>
-          <section className="panel"><h2>Selected application salary packages</h2>
-            {data.salary ? <p>Highest {data.salary.highest.toFixed(2)} LPA · Average {data.salary.average.toFixed(2)} LPA · Median {data.salary.median.toFixed(2)} LPA</p> : <p>No selected applications.</p>}
-          </section>
-          <section className="panel"><h2>Upcoming drives</h2>{data.upcoming.length ? <ul>{data.upcoming.map(row => <li key={row._id}>{row.title} · {new Date(row.driveDate).toLocaleString()}</li>)}</ul> : <p>No upcoming drives.</p>}</section>
-          <section className="panel"><h2>Department verification and selections</h2>{data.departments.length ? <ul>{data.departments.map(row => <li key={row._id}>{row.name} · {row.verified} of {row.total} verified · {row.selected} selected</li>)}</ul> : <p>No academic profiles.</p>}</section>
-          <section className="panel"><h2>Application status</h2>
-            <ReportChart type="doughnut" values={Object.fromEntries(data.applicationGroups.map(row => [row._id, row.count]))} label="Applications by status"/>
-            {data.applicationGroups.length ? <ul>{data.applicationGroups.map(row => <li key={row._id}>{row._id} · {row.count}</li>)}</ul> : <p>No applications recorded.</p>}
-          </section>
-          <section className="panel"><h2>Selected applications by company</h2>
-            <ReportChart values={Object.fromEntries(data.companySelections.map(row => [row.name, row.count]))} label="Selected applications by company"/>
-            {data.companySelections.length ? <ul>{data.companySelections.map(row => <li key={row.name}>{row.name} · {row.count}</li>)}</ul> : <p>No selected applications.</p>}
-          </section>
-          <section className="panel"><h2>Monthly selections</h2>
-            <ReportChart type="line" values={Object.fromEntries(data.monthlySelections.map(row => [row.month, row.count]))} label="Monthly placement selections"/>
-            {data.monthlySelections.length ? <ul>{data.monthlySelections.map(row => <li key={row.month}>{row.month} · {row.count}</li>)}</ul> : <p>No selected applications.</p>}
-          </section>
-          <section className="panel"><h2>Recent activity</h2>{data.recentActivity.length ? <ul>{data.recentActivity.map(row => <li key={row._id}>{row.action} · {row.actorEmail}</li>)}</ul> : <p>No activity recorded.</p>}</section>
+          <div className="cpms-intro cpms-campus-intro">
+            <div><h1>Welcome back, {session.user.name}</h1><p>Manage drives, interviews and placement offers for your college.</p></div>
+            <div className="cpms-quick-actions"><Link className="btn btn-primary btn-sm" to="/officer/drives?new=1">Create drive</Link>
+              <Link className="btn btn-light btn-sm" to="/officer/announcements?new=1">New announcement</Link>
+              <Link className="btn btn-light btn-sm" to="/officer/reports">Reports</Link></div>
+          </div>
+          <DashboardMetrics items={[
+            ['Active drives', data.activeDrives, 'briefcase'], ['Upcoming drives', data.upcomingCount, 'calendar'],
+            ['Total applications', data.applicationGroups.reduce((sum, row) => sum + row.count, 0), 'people'],
+            ['Pending reviews', data.applicationGroups.find(row => row._id === 'APPLIED')?.count ?? 0, 'file'],
+            ['Shortlisted applications', data.applicationGroups.find(row => row._id === 'SHORTLISTED')?.count ?? 0, 'people'],
+            ['Upcoming interviews', data.interviewCount, 'calendar'],
+            ['Selected students', data.placed, 'shield'], ['Published offers', data.offers, 'file'],
+          ]}/>
+          <div className="cpms-dashboard-grid">
+            <DashboardPanel title="Department placement progress" to="/officer/reports">
+              <ReportChart values={Object.fromEntries(data.departments.map(row => [row.name ?? 'Unknown department', row.selected]))} label="Students selected by department"/>
+              {!data.placed && <p>No selections recorded.</p>}
+            </DashboardPanel>
+            <DashboardPanel title="Recent announcements" to="/officer/announcements">
+              {data.announcements.length ? <ul className="cpms-record-list">{data.announcements.map(row =>
+                <li key={row._id}><strong>{row.title}</strong><small>{new Date(row.createdAt).toLocaleDateString('en-IN')}</small></li>)}</ul> : <p>No announcements published.</p>}
+            </DashboardPanel>
+            <DashboardPanel title="Upcoming placement drives" to="/officer/drives">
+              {data.upcoming.length ? <ul className="cpms-record-list">{data.upcoming.map(row =>
+                <li key={row._id}><strong>{row.title}</strong><small>{new Date(row.driveDate).toLocaleDateString('en-IN')}</small></li>)}</ul> : <p>No upcoming drives.</p>}
+            </DashboardPanel>
+            <DashboardPanel title="Upcoming interviews" to="/officer/interviews">
+              {data.interviews.length ? <ul className="cpms-record-list">{data.interviews.map(row =>
+                <li key={row._id}><strong>{row.application?.drive?.title ?? row.round}</strong>
+                  <small>{row.round} ? {new Date(row.startsAt).toLocaleString('en-IN')}</small></li>)}</ul> : <p>No upcoming interviews.</p>}
+            </DashboardPanel>
+          </div>
         </>}
-        {['companies', 'drives', 'students', 'applications'].includes(section) && <form className="panel search" onSubmit={event => {
+        {['companies', 'drives', 'students', 'applications', 'results'].includes(section) && <form className="panel search" onSubmit={event => {
           event.preventDefault();
           setPage(1);
           setFilters(Object.fromEntries([...new FormData(event.currentTarget)].filter(([, value]) => value)));
         }}>
-          {section !== 'applications' && <input className="form-control" name="search" aria-label="Search records" placeholder={section === 'students' ? 'Name or roll number' : 'Search records'}/>}
-          {section === 'applications' && <select className="form-select" name="status" aria-label="Application status"><option value="">All statuses</option>{['APPLIED', 'SHORTLISTED', 'SELECTED', 'REJECTED', 'WITHDRAWN'].map(value => <option key={value}>{value}</option>)}</select>}
+          {!applications && <input className="form-control" name="search" defaultValue={search} aria-label="Search records" placeholder={section === 'students' ? 'Name or roll number' : 'Search records'}/>}
+          {applications && <input className="form-control" name="search" aria-label="Search applicants" placeholder="Name or roll number"/>}
+          {applications && <select className="form-select" name="drive" aria-label="Placement drive" defaultValue={driveFilter}>
+            <option value="">All drives</option>
+            {driveFilter && catalog && !catalog.drives.some(row => row._id === driveFilter) && <option value={driveFilter}>Linked drive</option>}
+            {catalog?.drives.map(row => <option key={row._id} value={row._id}>{row.title} / {titlesByCompany.get(row.company) ?? 'Company'}</option>)}
+          </select>}
+          {applications && <select className="form-select" name="status" aria-label="Application status"><option value="">All statuses</option>{(section === 'results' ? ['SELECTED', 'REJECTED'] : ['APPLIED', 'SHORTLISTED', 'INTERVIEW_SCHEDULED', 'SELECTED', 'REJECTED', 'WITHDRAWN']).map(value => <option key={value}>{value}</option>)}</select>}
           {section === 'students' && <>
             <select className="form-select" name="department" aria-label="Department"><option value="">All departments</option>{departments.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
             <select className="form-select" name="batch" aria-label="Batch"><option value="">All batches</option>{batches.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
@@ -195,8 +271,8 @@ export function OfficerPortal({ session, request, signOut, section }) {
             <input className="form-control" name="minCgpa" type="number" min="0" max="10" step="any" aria-label="Minimum CGPA" placeholder="Minimum CGPA"/>
             <input className="form-control" name="maxBacklogs" type="number" min="0" max="100" aria-label="Maximum backlogs" placeholder="Maximum backlogs"/>
           </>}
-          {section === 'drives' && <select className="form-select" name="status" aria-label="Drive status"><option value="">All statuses</option>{['DRAFT', 'SUBMITTED', 'APPROVED', 'PUBLISHED', 'CLOSED', 'CANCELLED'].map(value => <option key={value}>{value}</option>)}</select>}
-          <button className="btn btn-outline-primary">Filter</button>
+          {section === 'drives' && <select className="form-select" name="status" aria-label="Drive status"><option value="">All statuses</option>{['DRAFT', 'PUBLISHED', 'CLOSED', 'COMPLETED', 'CANCELLED'].map(value => <option key={value}>{value}</option>)}</select>}
+          <button className="btn btn-outline-primary">Search</button>
           {section === 'students' && <button className="btn btn-outline-secondary" type="button" onClick={() => download('officer/students.csv?' + new URLSearchParams(filters), 'placement-students.csv')}>Export CSV</button>}
         </form>}
         {section === 'reports' && <>
@@ -207,7 +283,7 @@ export function OfficerPortal({ session, request, signOut, section }) {
             <select className="form-select" name="department" aria-label="Report department"><option value="">All departments</option>{departments.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
             <select className="form-select" name="batch" aria-label="Report batch"><option value="">All batches</option>{batches.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
             <select className="form-select" name="company" aria-label="Report company"><option value="">All companies</option>{[...titlesByCompany].map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
-            <select className="form-select" name="status" aria-label="Report status"><option value="">All statuses</option>{['APPLIED', 'SHORTLISTED', 'SELECTED', 'REJECTED', 'WITHDRAWN'].map(status => <option key={status}>{status}</option>)}</select>
+            <select className="form-select" name="status" aria-label="Report status"><option value="">All statuses</option>{['APPLIED', 'SHORTLISTED', 'INTERVIEW_SCHEDULED', 'SELECTED', 'REJECTED', 'WITHDRAWN'].map(status => <option key={status}>{status}</option>)}</select>
             <label>Updated from<input className="form-control" name="from" type="date"/></label>
             <label>Updated through<input className="form-control" name="to" type="date"/></label>
             <button className="btn btn-primary">Run report</button>
@@ -231,48 +307,76 @@ export function OfficerPortal({ session, request, signOut, section }) {
             <div><strong>{record.title ?? record.name ?? record.user?.name ?? record.rollNumber ?? record.student?.user?.name ?? record.application?.student?.user?.name ?? record.round}</strong>
               <p className="text-secondary mb-1">{section === 'students' ? [record.rollNumber, record.department?.name, 'CGPA ' + record.cgpa, record.verification].join(' · ')
                 : section === 'drives' ? [titlesByCompany.get(record.company), record.status, record.salaryLpa + ' LPA', new Date(record.driveDate).toLocaleDateString()].filter(Boolean).join(' · ')
-                  : section === 'companies' ? [record.industry, record.contactEmail, record.archived ? 'Archived' : 'Active'].join(' · ') : section === 'applications' ? [record.student?.rollNumber, record.drive?.title, record.status, record.offerResponse && 'Offer ' + record.offerResponse.toLowerCase()].filter(Boolean).join(' · ')
-                    : section === 'interviews' ? [record.application?.drive?.title, record.round, new Date(record.startsAt).toLocaleString(), record.location].join(' · ') : record.audience}</p>
-              {section === 'applications' && record.recommendation?.decision && <p className="small mb-1">Recruiter recommendation: {record.recommendation.decision}{record.recommendation.note && ' · ' + record.recommendation.note}</p>}
-              {section === 'applications' && record.interviews.map(interview => <p className="small mb-1" key={interview._id}>{interview.round} · {new Date(interview.startsAt).toLocaleString()} · {interview.location}</p>)}
+                  : section === 'companies' ? [record.industry, record.contactEmail, record.archived ? 'Archived' : 'Active'].join(' · ') : applications ? [record.student?.rollNumber, record.drive?.title, record.status, record.offerResponse && 'Offer ' + record.offerResponse.toLowerCase()].filter(Boolean).join(' · ')
+                    : section === 'interviews' ? [record.application?.drive?.title, record.round, new Date(record.startsAt).toLocaleString(), record.location, record.cancelledAt ? 'Cancelled' : null].filter(Boolean).join(' · ') : [record.draft ? 'Draft' : 'Published', record.priority === 'IMPORTANT' && 'Important', record.publishedAt && new Date(record.publishedAt).toLocaleDateString()].filter(Boolean).join(' / ')}</p>
+              {applications && record.interviews.map(interview => <p className="small mb-1" key={interview._id}>{interview.round} · {new Date(interview.startsAt).toLocaleString()} · {interview.location}</p>)}
               {record.body && <p>{record.body}</p>}
               {record.reviewNote && <p>Review note: {record.reviewNote}</p>}</div>
             <div>
-              {fields[section] && section !== 'announcements' && (section !== 'drives' || record.status === 'DRAFT') &&
+              {fields[section] && (section !== 'announcements' || record.draft) && (section !== 'drives' || ['DRAFT', 'SUBMITTED', 'APPROVED'].includes(record.status)) &&
                 <button className="btn btn-link btn-sm" onClick={() => setEditor({ record })}>Edit</button>}
+              {section === 'announcements' && <>
+                {record.draft && <button className="btn btn-primary btn-sm" disabled={busy}
+                  onClick={() => perform(() => request(path + '/' + record._id + '/publish', token, 'POST'))}>Publish</button>}
+                <button className="btn btn-link btn-sm" disabled={busy} onClick={() => {
+                  if (window.confirm('Archive this announcement?')) perform(() => request(path + '/' + record._id, token, 'DELETE'));
+                }}>Archive</button>
+              </>}
+              {section === 'interviews' && !record.completedAt && <>
+                <button className="btn btn-link btn-sm" onClick={() => setEditor({ record, reschedule: true })}>Reschedule</button>
+                {!record.cancelledAt && <button className="btn btn-link btn-sm" disabled={busy} onClick={() => {
+                  if (window.confirm('Cancel this interview?')) perform(() => request(path + '/' + record._id, token, 'DELETE'));
+                }}>Cancel interview</button>}
+              </>}
               {section === 'companies' && <button className="btn btn-link btn-sm" disabled={busy}
                 onClick={() => perform(() => request(path + '/' + record._id + '/archive', token, 'PATCH', { archived: !record.archived }))}>{record.archived ? 'Restore' : 'Archive'}</button>}
               {section === 'students' && record.resume && <button className="btn btn-link btn-sm" disabled={busy}
                 onClick={() => download('files/students/' + record._id + '/resume', 'resume-' + record.rollNumber + '.pdf')}>Download resume</button>}
               {section === 'students' && record.verification === 'PENDING' && <button className="btn btn-link btn-sm" onClick={() => setEditor({ record, review: true })}>Review</button>}
-              {section === 'applications' && <>
-                {record.status === 'SHORTLISTED' && record.recommendation?.decision &&
-                  <button className="btn btn-link btn-sm" disabled={busy} onClick={() => {
-                    if (window.confirm('Approve the recruiter’s final result?')) {
-                      perform(() => request(path + '/' + record._id + '/approve-result', token, 'POST'));
-                    }
-                  }}>Approve result</button>}
-                {record.status === 'SHORTLISTED' && record.drive?.rounds.length > 0 &&
+              {applications && <>
+                {record.student && <button className="btn btn-link btn-sm" disabled={busy}
+                  onClick={() => perform(async () => setCandidate(await request('officer/students/' + record.student._id + '/profile', token)), false)}>View profile</button>}
+                {record.student?.resume && <button className="btn btn-link btn-sm" disabled={busy}
+                  onClick={() => download('files/students/' + record.student._id + '/resume', 'resume-' + record.student.rollNumber + '.pdf')}>Download resume</button>}
+                {record.status === 'SELECTED' && !record.offerResponse &&
+                  <button className="btn btn-link btn-sm" onClick={() => setEditor({ record, offer: true })}>Edit offer</button>}
+                {record.status === 'SELECTED' && record.offerPublishedAt === null &&
+                  <button className="btn btn-primary btn-sm" disabled={busy}
+                    onClick={() => perform(() => request(path + '/' + record._id + '/publish-offer', token, 'POST'))}>Publish offer</button>}
+                {['SHORTLISTED', 'INTERVIEW_SCHEDULED'].includes(record.status) && record.drive?.rounds.length > 0 &&
                   <button className="btn btn-link btn-sm" disabled={busy} onClick={() => setEditor({ record, schedule: true })}>Schedule interview</button>}
-                {(record.status === 'APPLIED' ? ['SHORTLISTED', 'REJECTED'] : []).map(status =>
+                {(record.status === 'APPLIED' ? ['SHORTLISTED', 'REJECTED'] : ['SHORTLISTED', 'INTERVIEW_SCHEDULED'].includes(record.status) ? [...(record.interviews.some(item => !item.cancelledAt) ? ['SELECTED'] : []), 'REJECTED'] : []).map(status =>
                   <button key={status} className="btn btn-link btn-sm" disabled={busy} onClick={() => {
                     if (window.confirm('Mark this application as ' + status.toLowerCase() + '?')) {
                       perform(() => request(path + '/' + record._id + '/status', token, 'POST', { status }));
                     }
-                  }}>{status === 'SHORTLISTED' ? 'Shortlist' : 'Reject'}</button>)}
+                  }}>{status === 'SHORTLISTED' ? 'Shortlist' : status === 'SELECTED' ? 'Mark selected' : 'Reject'}</button>)}
               </>}
               {section === 'drives' && <>
+                {['PUBLISHED', 'CLOSED', 'COMPLETED', 'CANCELLED'].includes(record.status) &&
+                  <Link className="btn btn-link btn-sm" to={'/officer/applications?drive=' + record._id}>View applicants</Link>}
                 <button className="btn btn-link btn-sm" disabled={busy} onClick={() => showEligibility(record)}>Eligibility</button>
-                {record.status === 'SUBMITTED' && <button className="btn btn-link btn-sm" disabled={busy} onClick={() => transition(record, 'APPROVED')}>Approve</button>}
-                {(record.status === 'APPROVED' || (record.status === 'DRAFT' && record.createdBy === session.user._id)) &&
+                {['DRAFT', 'SUBMITTED', 'APPROVED'].includes(record.status) &&
                   <button className="btn btn-link btn-sm" disabled={busy} onClick={() => transition(record, 'PUBLISHED')}>Publish</button>}
                 {record.status === 'PUBLISHED' && <button className="btn btn-link btn-sm" disabled={busy} onClick={() => transition(record, 'CLOSED')}>Close</button>}
-                {!['CANCELLED', 'CLOSED'].includes(record.status) && <button className="btn btn-link btn-sm" disabled={busy} onClick={() => transition(record, 'CANCELLED')}>Cancel drive</button>}
+                {record.status === 'CLOSED' && <button className="btn btn-link btn-sm" disabled={busy} onClick={() => transition(record, 'COMPLETED')}>Complete</button>}
+                {!['CANCELLED', 'COMPLETED'].includes(record.status) && <button className="btn btn-link btn-sm" disabled={busy} onClick={() => transition(record, 'CANCELLED')}>Cancel drive</button>}
               </>}
             </div>
           </article>)}
         </section>}
         {data?.limit && <Pager data={data} setPage={setPage}/>}
+        {candidate && <section className="panel" aria-label="Applicant profile">
+          <div className="section-heading"><h2>{candidate.user?.name ?? candidate.rollNumber}</h2>
+            <button className="btn btn-outline-secondary btn-sm" onClick={() => setCandidate(null)}>Close profile</button></div>
+          <dl className="cpms-applicant-details">
+            <dt>Roll number</dt><dd>{candidate.rollNumber}</dd><dt>Department</dt><dd>{candidate.department?.name}</dd>
+            <dt>Graduation year</dt><dd>{candidate.batch?.graduationYear}</dd><dt>CGPA</dt><dd>{candidate.cgpa}</dd>
+            <dt>Backlogs</dt><dd>{candidate.backlogs}</dd><dt>Skills</dt><dd>{candidate.skills.join(', ') || 'No skills listed'}</dd>
+          </dl>
+          {candidate.resume && <button className="btn btn-primary btn-sm" disabled={busy}
+            onClick={() => download('files/students/' + candidate._id + '/resume', 'resume-' + candidate.rollNumber + '.pdf')}>Download resume</button>}
+        </section>}
         {eligibility && <section className="panel">
           <div className="section-heading"><h2>Academic eligibility · {eligibility.record.title}</h2><button className="btn btn-outline-secondary btn-sm" onClick={() => setEligibility(null)}>Close list</button></div>
           {eligibility.records.length ? <ul>{eligibility.records.map(row => <li key={row.rollNumber}>{row.name} · {row.rollNumber} · {row.eligible ? 'Eligible' : row.reasons.join('; ')}</li>)}</ul> : <p>No academic profiles.</p>}

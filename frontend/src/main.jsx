@@ -1,18 +1,21 @@
+import { Editor, field, number } from './PlacementEditor.jsx';
+import { DashboardMetrics, DashboardPanel } from './DashboardOverview.jsx';
 import { ReportChart } from './ReportChart.jsx';
+import { Moon } from 'lucide-react';
 import { DashboardLayout, sectionPath } from './DashboardLayout.jsx';
 import { AuthLayout, LoginForm, PortalSelection } from './AuthPages.jsx';
 import { Loading, portals } from './PlacementUI.jsx';
 import { isPublicSitePath, PublicSite } from './PublicSite.jsx';
 import { BrowserRouter, Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { RecruiterPortal, recruiterPages } from './RecruiterPortal.jsx';
 import { StudentPortal, studentPages } from './StudentPortal.jsx';
 import { OfficerPortal, officerPages } from './OfficerPortal.jsx';
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import 'bootstrap/dist/css/bootstrap.min.css';
 import './portal.css';
+import './cpms-theme.css';
 
-const roles = ['PLACEMENT_OFFICER', 'STUDENT', 'RECRUITER'];
+const roles = ['PLACEMENT_OFFICER', 'STUDENT'];
 const label = value => value.toLowerCase().replaceAll('_', ' ').replace(/^./, first => first.toUpperCase());
 const resources = {
   users: { title: 'Users', fields: [['name', 'Name'], ['email', 'Email', 'email'], ['role', 'Role', 'role'], ['active', 'Active', 'checkbox']] },
@@ -71,25 +74,39 @@ function Form({ fields, initial = {}, onSave, button = 'Save changes' }) {
 
 function Activity({ records }) {
   if (!records.length) return <p className="text-secondary">No activity recorded.</p>;
-  return <ul className="list-group list-group-flush">{records.map(record => <li className="list-group-item px-0" key={record._id}>
-    <strong>{record.action}</strong>
-    <div className="text-secondary small">{record.actorEmail} · {new Date(record.createdAt).toLocaleString()}</div>
-  </li>)}</ul>;
+  return <div className="table-responsive"><table className="table table-hover align-middle mb-0">
+    <thead><tr><th scope="col">Activity</th><th scope="col">Performed by</th><th scope="col">Time</th></tr></thead>
+    <tbody>{records.map(record => <tr key={record._id}><td>{record.action}</td>
+      <td>{record.actorEmail}</td><td>{new Date(record.createdAt).toLocaleString('en-IN')}</td>
+    </tr>)}</tbody>
+  </table></div>;
 }
 
-const pages = { dashboard: 'Overview', users: 'Users', departments: 'Departments',
-  'academic-batches': 'Academic batches', settings: 'Settings', 'audit-logs': 'Audit history', profile: 'My profile' };
+const pages = { dashboard: 'Dashboard', students: 'Students', officers: 'Placement Officers', departments: 'Departments',
+  'academic-batches': 'Academic Batches', reports: 'Reports', 'audit-logs': 'Activity Logs', settings: 'Settings', profile: 'My profile', users: 'Users' };
+const adminRole = { students: 'STUDENT', officers: 'PLACEMENT_OFFICER' };
 
 function Portal({ session, signOut, updateUser, section }) {
   const [data, setData] = useState();
+  const [catalog, setCatalog] = useState(null);
+  const [academicBusy, setAcademicBusy] = useState(false);
   const [error, setError] = useState('');
   const [editor, setEditor] = useState(null);
-  const [filters, setFilters] = useState({});
+  const location = useLocation();
+  const search = new URLSearchParams(location.search).get('search') ?? '';
+  const [filters, setFilters] = useState(() => search ? { search } : {});
   const [page, setPage] = useState(1);
   const [revision, refresh] = useState(0);
   const token = session.accessToken;
-  const resource = resources[section];
+  const roleFilter = adminRole[section];
+  const endpoint = roleFilter ? 'users' : section === 'reports' ? 'dashboard' : section;
+  const users = endpoint === 'users';
+  const resource = resources[endpoint];
 
+  useEffect(() => {
+    setFilters(search ? { search } : {});
+    setPage(1);
+  }, [search]);
   useEffect(() => {
     let current = true;
     if (section === 'profile') {
@@ -98,8 +115,8 @@ function Portal({ session, signOut, updateUser, section }) {
     }
     setData(undefined);
     setError('');
-    const suffix = section === 'users' || section === 'audit-logs' ? '?' + new URLSearchParams({ page, ...(section === 'users' && filters) }) : '';
-    request('admin/' + section + suffix, token).then(result => {
+    const suffix = users || section === 'audit-logs' ? '?' + new URLSearchParams({ page, ...(users && filters), ...(roleFilter && { role: roleFilter }) }) : '';
+    request('admin/' + endpoint + suffix, token).then(result => {
       if (current) setData(result);
     }).catch(err => {
       if (!current) return;
@@ -107,7 +124,49 @@ function Portal({ session, signOut, updateUser, section }) {
       else setError(err.message);
     });
     return () => { current = false; };
-  }, [section, page, filters, revision, token, session.user, signOut]);
+  }, [section, endpoint, users, roleFilter, page, filters, revision, token, session.user, signOut]);
+
+  useEffect(() => {
+    if (section !== 'students') return;
+    let active = true;
+    request('admin/student-catalog', token).then(result => { if (active) setCatalog(result); })
+      .catch(error => { if (active) setError(error.message); });
+    return () => { active = false; };
+  }, [section, token]);
+
+  async function saveAcademic(body) {
+    setAcademicBusy(true);
+    setError('');
+    try {
+      await request('admin/student-profiles/' + editor.record._id, token, 'PUT', body);
+      setEditor(null);
+      refresh(value => value + 1);
+    } catch (error) { setError(error.message); }
+    finally { setAcademicBusy(false); }
+  }
+
+  async function exportStudents() {
+    try {
+      const response = await fetch('/api/v1/admin/students.csv?' + new URLSearchParams(section === 'students' ? filters : {}),
+        { headers: { Authorization: 'Bearer ' + token } });
+      if (!response.ok) throw new Error((await response.json()).message || 'Could not download the student report.');
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'college-students.csv';
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) { setError(error.message); }
+  }
+
+  async function toggleAccount(record) {
+    if (!window.confirm((record.active ? 'Deactivate ' : 'Reactivate ') + record.name + '?')) return;
+    setError('');
+    try {
+      await request('admin/users/' + record._id, token, 'PATCH', { active: !record.active });
+      refresh(value => value + 1);
+    } catch (error) { setError(error.message); }
+  }
 
   async function save(body) {
     if (section === 'profile') updateUser(await request('admin/profile', token, 'PATCH', body));
@@ -115,77 +174,117 @@ function Portal({ session, signOut, updateUser, section }) {
     else if (editor.reset) await request('admin/users/' + editor.record._id + '/password', token, 'POST', body);
     else {
       const id = editor.record?._id;
-      await request('admin/' + section + (id ? '/' + id : ''), token, id ? section === 'users' ? 'PATCH' : 'PUT' : 'POST', body);
+      await request('admin/' + endpoint + (id ? '/' + id : ''), token, id ? users ? 'PATCH' : 'PUT' : 'POST',
+        roleFilter ? { ...body, role: roleFilter } : body);
     }
     setEditor(null);
     refresh(value => value + 1);
   }
 
   const records = data?.records ?? (Array.isArray(data) ? data : []);
-  const tableFields = resource?.fields ?? [];
+  const tableFields = (resource?.fields ?? []).filter(([key]) => !roleFilter || key !== 'role');
   const editFields = editor?.reset ? [['password', 'New password', 'password']]
-    : section === 'users' && editor && !editor.record
+    : users && editor && !editor.record
       ? [...tableFields.filter(([key]) => key !== 'active'), ['password', 'Password', 'password']]
       : tableFields;
+  const academicFields = catalog && [
+    field('rollNumber', 'Roll number'),
+    field('department', 'Department', 'select', catalog.departments.map(row => [row._id, row.name])),
+    field('batch', 'Academic batch', 'select', catalog.batches.map(row => [row._id, row.admissionYear + ' - ' + row.graduationYear])),
+    number('cgpa', 'CGPA', 0, 10), number('backlogs', 'Active backlogs', 0, 100, 1),
+    number('ssc', 'SSC percentage', 0, 100), number('intermediate', 'Intermediate percentage', 0, 100),
+    field('phone', 'Contact phone', 'tel'),
+  ];
   const cards = data?.groups ? [
-    ['Registered users', data.groups.reduce((sum, group) => sum + group.count, 0)],
-    ['Active accounts', data.groups.reduce((sum, group) => sum + group.active, 0)],
-    ['Departments', data.departments], ['Academic batches', data.academicBatches],
-    ['Active companies', data.activeCompanies], ['Open drives', data.activeDrives], ['Students with accepted offers', data.acceptedOffers],
-    ['Verified student selection rate', data.selectionRate === null ? 'Unavailable' : data.selectionRate.toFixed(1) + '%'],
-    ...roles.map(role => [label(role) + ' accounts', data.groups.find(group => group._id === role)?.count ?? 0]),
+    ['Total students', data.groups.find(group => group._id === 'STUDENT')?.count ?? 0, 'people'],
+    ['Placement officers', data.groups.find(group => group._id === 'PLACEMENT_OFFICER')?.count ?? 0, 'user'],
+    ['Departments', data.departments, 'cap'], ['Companies', data.activeCompanies, 'building'],
+    ['Placement drives', data.totalDrives, 'briefcase'], ['Selected students', data.selectedStudents, 'shield'],
+    ['Verified student selection rate', data.selectionRate === null ? 'Unavailable' : data.selectionRate.toFixed(1) + '%', 'chart'],
+    ['Highest selected package', data.highestPackage == null ? 'Unavailable' : data.highestPackage + ' LPA', 'file'],
   ] : [];
   return <>
-        <div className="section-heading"><h1>{pages[section]}</h1>{resource && <button className="btn btn-primary" onClick={() => setEditor({})}>Add record</button>}</div>
+        {section !== 'dashboard' && <div className="section-heading"><h1>{pages[section]}</h1>
+          {resource && <button className="btn btn-primary" onClick={() => setEditor({})}>Add record</button>}
+          {section === 'reports' && <button className="btn btn-primary" onClick={exportStudents}>Export placement roster</button>}
+        </div>}
         {error ? <p role="alert" className="text-danger">{error}</p> : data === undefined && <Loading/>}
-        {editor && <section className="panel">
+        {editor?.academic && academicFields && <Editor key={editor.record._id} title={'Academic profile for ' + editor.record.name}
+          fields={academicFields} record={editor.record.profile} busy={academicBusy} submit={saveAcademic} cancel={() => setEditor(null)}/>}
+        {editor && !editor.academic && <section className="panel">
           <div className="section-heading"><h2>{editor.reset ? 'Reset password' : editor.record ? 'Edit record' : 'New record'}</h2>
             <button className="btn btn-outline-secondary btn-sm" onClick={() => setEditor(null)}>Cancel</button></div>
           <Form key={(editor.record?._id ?? 'new') + Boolean(editor.reset)} fields={editFields} initial={editor.reset ? {} : editor.record} onSave={save}/>
         </section>}
-        {section === 'dashboard' && data && <>
-          <div className="metrics">{cards.map(([title, value]) => <div className="panel metric" key={title}><span>{title}</span><strong>{value}</strong></div>)}</div>
-          <section className="panel"><h2>Accounts by role</h2>
-            <ReportChart values={Object.fromEntries(data.groups.map(group => [label(group._id), group.count]))} label="Registered accounts by role"/>
-          </section>
-          <section className="panel"><h2>Student verification</h2>
-            <ReportChart type="doughnut" values={Object.fromEntries(data.reviewGroups.map(group => [label(group._id), group.count]))} label="Student verification status"/>
-            {data.reviewGroups.length ? <ul>{data.reviewGroups.map(group => <li key={group._id}>{label(group._id)} · {group.count}</li>)}</ul> : <p>No profiles to review.</p>}
-          </section>
-          <section className="panel"><h2>Department placements</h2>
-            {data.placementGroups.length ? <ul>{data.placementGroups.map(group => <li key={group.name}>{group.name} · {group.selected} of {group.eligible} selected</li>)}</ul> : <p>No verified student profiles.</p>}
-          </section>
-          <section className="panel"><h2>Recent activity</h2><Activity records={data.recentActivity}/></section>
+        {['dashboard', 'reports'].includes(section) && data && <>
+          <div className="cpms-intro"><div>{section === 'dashboard' && <h1>Welcome back, {session.user.name}</h1>}
+            <p>Monitor college placements and manage institutional records.</p></div></div>
+          <DashboardMetrics items={cards}/>
+          <div className="cpms-dashboard-grid">
+            <DashboardPanel title="Department-wise placement performance">
+              <ReportChart values={Object.fromEntries(data.placementGroups.filter(group => group.eligible > 0)
+                .map(group => [group.code ?? group.name, Math.round(1000 * group.selected / group.eligible) / 10]))}
+                label="Verified students selected (%)" integer={false}/>
+              {data.placementGroups.length ? <div className="cpms-chart-key">{data.placementGroups.map(group =>
+                <span key={group.name}>{group.code ?? group.name} <strong>{group.selected}/{group.eligible}</strong></span>)}</div>
+                : <p>No verified student profiles.</p>}
+            </DashboardPanel>
+            <DashboardPanel title="Student placement status">
+              <ReportChart type="doughnut" values={data.placementStatus} label="Student placement status"/>
+              <div className="cpms-chart-key">{Object.entries(data.placementStatus).map(([title, value]) =>
+                <span key={title}>{title} <strong>{value}</strong></span>)}</div>
+            </DashboardPanel>
+          </div>
+          <DashboardPanel title="Recent activity" to="/admin/audit-logs"><Activity records={data.recentActivity}/></DashboardPanel>
         </>}
         {section === 'audit-logs' && data && <section className="panel"><Activity records={records}/></section>}
         {section === 'settings' && data !== undefined && <section className="panel"><Form fields={settingsFields} initial={data ?? {}} onSave={save}/></section>}
         {section === 'profile' && data && <section className="panel"><p>{data.email}</p><Form fields={[[ 'name', 'Display name' ]]} initial={data} onSave={save}/></section>}
         {resource && data && <section className="panel">
-          {section === 'users' && <form className="search" onSubmit={event => {
+          {users && <form className="search" onSubmit={event => {
             event.preventDefault();
             setPage(1);
             setFilters(Object.fromEntries([...new FormData(event.currentTarget)].filter(([, value]) => value)));
           }}>
-            <input className="form-control" name="search" aria-label="Search users" placeholder="Search by name or email"/>
-            <select className="form-select" name="role" aria-label="Filter by role">
+            <input className="form-control" name="search" defaultValue={search} aria-label="Search users" placeholder="Search by name or email"/>
+            {!roleFilter && <select className="form-select" name="role" aria-label="Filter by role">
               <option value="">All roles</option>
               {['ADMIN', ...roles].map(role => <option key={role} value={role}>{label(role)}</option>)}
-            </select>
+            </select>}
             <select className="form-select" name="active" aria-label="Filter by account status">
               <option value="">All statuses</option><option value="true">Active</option><option value="false">Inactive</option>
             </select>
+            {section === 'students' && catalog && <>
+              <select className="form-select" name="department" aria-label="Department"><option value="">All departments</option>
+                {catalog.departments.map(row => <option key={row._id} value={row._id}>{row.name}</option>)}</select>
+              <select className="form-select" name="batch" aria-label="Academic batch"><option value="">All batches</option>
+                {catalog.batches.map(row => <option key={row._id} value={row._id}>{row.graduationYear}</option>)}</select>
+              <select className="form-select" name="placement" aria-label="Placement status"><option value="">All placement statuses</option>
+                <option value="SELECTED">Selected</option><option value="IN_PROCESS">In process</option><option value="NOT_PLACED">Not placed</option>
+              </select>
+            </>}
             <button className="btn btn-outline-primary">Search</button>
+            {section === 'students' && <button type="button" className="btn btn-outline-secondary" onClick={exportStudents}>Export CSV</button>}
           </form>}
           {records.length ? <div className="table-responsive"><table className="table align-middle"><thead><tr>
-            {tableFields.map(([key, title]) => <th key={key}>{title}</th>)}<th>Actions</th>
+            {tableFields.map(([key, title]) => <th key={key}>{title}</th>)}
+            {section === 'students' && <><th>Academic profile</th><th>Placement</th></>}<th>Actions</th>
           </tr></thead><tbody>{records.map(record => <tr key={record._id}>
-            {tableFields.map(([key,, type]) => <td key={key}>{type === 'checkbox' ? section === 'users'
+            {tableFields.map(([key,, type]) => <td key={key}>{type === 'checkbox' ? users
               ? <span className={'badge ' + (record[key] ? 'text-bg-success' : 'text-bg-secondary')}>{record[key] ? 'Active' : 'Inactive'}</span>
               : record[key] ? 'Yes' : 'No'
               : type === 'role' ? <span className="badge text-primary-emphasis bg-primary-subtle">{label(record[key])}</span> : record[key]}</td>)}
+            {section === 'students' && <><td>{record.profile ? <details><summary>{record.profile.rollNumber}</summary>
+              <div>{record.profile.department?.name}</div><div>Class of {record.profile.batch?.graduationYear}</div>
+              <div>CGPA {record.profile.cgpa} / Backlogs {record.profile.backlogs}</div><div>{record.profile.phone}</div>
+            </details> : <span className="text-secondary">Profile pending</span>}</td><td>{record.placement}</td></>}
             <td>{record.role !== 'ADMIN' && <>
               <button className="btn btn-link btn-sm" onClick={() => setEditor({ record })}>Edit</button>
-              {section === 'users' && <button className="btn btn-link btn-sm" onClick={() => setEditor({ record, reset: true })}>Reset password</button>}
+              {users && <>
+                <button className="btn btn-link btn-sm" onClick={() => setEditor({ record, reset: true })}>Reset password</button>
+                <button className="btn btn-link btn-sm" onClick={() => toggleAccount(record)}>{record.active ? 'Deactivate' : 'Reactivate'}</button>
+              </>}
+              {section === 'students' && academicFields && <button className="btn btn-link btn-sm" onClick={() => setEditor({ record, academic: true })}>Edit academics</button>}
             </>}</td>
           </tr>)}</tbody></table></div> : <p className="text-secondary mb-0">No matching records.</p>}
         </section>}
@@ -211,10 +310,8 @@ export function App() {
   const [, rootSegment, subpage, extra] = pathname.split('/');
   const loginSlug = rootSegment === 'login' && !extra && Object.hasOwn(portals, subpage) ? subpage : null;
   const privateSlug = Object.hasOwn(portals, rootSegment) ? rootSegment : null;
-  const register = pathname === '/register';
   const recovery = pathname === '/forgot-password';
   const [session, setSession] = useState(null);
-  const [registered, setRegistered] = useState(false);
   const [theme, setTheme] = useState(() => localStorage.getItem('placement-theme') === 'dark' ? 'dark' : 'light');
   const [recoveryMessage, setRecoveryMessage] = useState('');
   const [resetToken, setResetToken] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('reset'));
@@ -260,17 +357,20 @@ export function App() {
     localStorage.setItem('placement-theme', theme);
   }, [theme]);
 
-  const themeControl = <button className="btn btn-sm btn-outline-secondary theme-control"
-    onClick={() => setTheme(value => value === 'dark' ? 'light' : 'dark')} aria-pressed={theme === 'dark'}>Dark mode</button>;
+  const publicSite = !resetToken && isPublicSitePath(pathname);
+  const themeControl = <button className="btn btn-sm btn-outline-secondary theme-control" type="button"
+    onClick={() => setTheme(value => value === 'dark' ? 'light' : 'dark')} aria-label="Dark mode" aria-pressed={theme === 'dark'}>
+    {publicSite ? <Moon size={17} aria-hidden="true"/> : 'Dark mode'}
+  </button>;
 
   const currentPortal = session && portalPaths[session.user.role];
-  if (!resetToken && isPublicSitePath(pathname)) {
+  if (publicSite) {
     return <PublicSite path={pathname} themeControl={themeControl} request={request}/>;
   }
   if (pathname === '/login' && !resetToken) return <PortalSelection themeControl={themeControl} currentPortal={currentPortal}/>;
   if (restoring && (privateSlug || loginSlug)) return <main className="signin"><Loading label="Restoring your session"/></main>;
   const denied = pathname === '/403' || (session && privateSlug && session.user.role !== portals[privateSlug].role);
-  const missing = !resetToken && !privateSlug && !loginSlug && !register && !recovery;
+  const missing = !resetToken && !privateSlug && !loginSlug && !recovery;
   if (denied || missing || (privateSlug && extra)) return <main className="signin">
     {themeControl}
     <section className="panel">
@@ -283,7 +383,7 @@ export function App() {
     if (!currentPortal) return <Navigate replace to={'/login/' + privateSlug} state={{ next: pathname }}/>;
     const workspaces = {
       admin: [Portal, pages], officer: [OfficerPortal, officerPages],
-      student: [StudentPortal, studentPages], recruiter: [RecruiterPortal, recruiterPages],
+      student: [StudentPortal, studentPages],
     };
     const [Workspace, navigation] = workspaces[privateSlug];
     const section = subpage || 'dashboard';
@@ -291,7 +391,7 @@ export function App() {
       <h1>Page not found</h1><Link to={currentPortal}>Go to your portal</Link></section></main>;
     if (subpage === 'dashboard') return <Navigate replace to={sectionPath(privateSlug, section)}/>;
     return <DashboardLayout key={privateSlug} slug={privateSlug} portal={portals[privateSlug]} pages={navigation}
-      section={section} user={session.user} signOut={signOut} themeControl={themeControl}>
+      section={section} user={session.user} signOut={signOut} themeControl={themeControl} token={session.accessToken} request={request}>
       <Workspace key={pathname + location.search} section={section} session={session} request={request} signOut={signOut}
         updateUser={user => setSession(value => value && ({ ...value, user }))}/>
     </DashboardLayout>;
@@ -303,7 +403,6 @@ export function App() {
       return <Navigate replace to={typeof next === 'string' && next.startsWith(currentPortal + '/') ? next : currentPortal}/>;
     }
     return <AuthLayout title={role.name + ' sign in'} role={role} themeControl={themeControl}>
-      {registered && loginSlug === 'student' && <p role="status" className="alert alert-success">Student account created. Sign in to complete your profile.</p>}
       {logoutError && <div role="alert" className="alert alert-danger">{logoutError} <button className="btn btn-link" onClick={signOut}>Sign out again</button></div>}
       {currentPortal && <p><Link to={currentPortal}>Continue to your current dashboard</Link></p>}
       <LoginForm key={loginSlug} slug={loginSlug} onLogin={async body => {
@@ -313,32 +412,24 @@ export function App() {
           await cookieOperation('logout');
           throw new Error('This account belongs to a different portal.');
         }
-        setRegistered(false);
         setSession(next);
       }}/>
-      {loginSlug === 'student' && <p className="mt-3 mb-0"><Link to="/register">Register as a student</Link></p>}
     </AuthLayout>;
   }
   const origin = Object.hasOwn(portals, location.state?.slug) ? '/login/' + location.state.slug : '/login';
-  return <AuthLayout title={resetToken ? 'Reset password' : recovery ? 'Forgot password' : 'Student registration'}
-    role={register ? portals.student : undefined} themeControl={themeControl}>
-    {recoveryMessage && !register && <p role="status" className="alert alert-success">{recoveryMessage}</p>}
+  return <AuthLayout title={resetToken ? 'Reset password' : 'Forgot password'} themeControl={themeControl}>
+    {recoveryMessage && <p role="status" className="alert alert-success">{recoveryMessage}</p>}
     {resetToken ? <Form key="reset" button="Set new password" fields={[[ 'password', 'New password', 'password' ]]} onSave={async body => {
       await request('auth/reset-password', null, 'POST', { ...body, token: resetToken });
       setRecoveryMessage('Password changed. Sign in with your new password.');
       setResetToken(null);
       setRestoring(false);
       navigate('/forgot-password', { replace: true });
-    }}/> : recovery ? <Form key="recovery" button="Request reset link" fields={[[ 'email', 'Account email', 'email' ]]} onSave={async body => {
+    }}/> : <Form key="recovery" button="Request reset link" fields={[[ 'email', 'Account email', 'email' ]]} onSave={async body => {
       await request('auth/forgot-password', null, 'POST', body);
       setRecoveryMessage('If an active account uses that email, a reset link will be sent.');
-    }}/> : <Form key="register" fields={[[ 'name', 'Full name' ], [ 'email', 'Email', 'email' ], [ 'password', 'Password (minimum 10 characters)', 'password' ]]}
-      button="Create student account" onSave={async body => {
-        await request('student/register', null, 'POST', body);
-        setRegistered(true);
-        navigate('/login/student');
-      }}/>}
-    <p className="mt-3 mb-0"><Link to={register ? '/login/student' : origin} onClick={() => {
+    }}/>}
+    <p className="mt-3 mb-0"><Link to={origin} onClick={() => {
       setResetToken(null);
       setRestoring(false);
       setRecoveryMessage('');

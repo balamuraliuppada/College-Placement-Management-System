@@ -1,12 +1,12 @@
-import { Link } from 'react-router-dom';
+import { DashboardMetrics, DashboardPanel } from './DashboardOverview.jsx';
+import { Link, useLocation } from 'react-router-dom';
 import { Icon } from './PlacementUI.jsx';
 import { ConfirmDialog, Feedback, Loading } from './PlacementUI.jsx';
 import React, { useEffect, useState } from 'react';
 
 export const studentPages = {
-  dashboard: 'Overview', profile: 'My profile', opportunities: 'Opportunities',
-  applications: 'Applications', offers: 'Offers', calendar: 'Calendar', announcements: 'Announcements',
-  notifications: 'Notifications', settings: 'Account settings',
+  dashboard: 'Dashboard', announcements: 'Announcements', opportunities: 'Opportunities', applications: 'My Applications',
+  calendar: 'Interviews', offers: 'My Offers', profile: 'My Profile', settings: 'Settings', notifications: 'Notifications',
 };
 const statusLabels = {
   ALREADY_APPLIED: 'Already applied', NOT_OPEN: 'Applications not open',
@@ -37,6 +37,9 @@ function Profile({ data, catalog, picture, perform, request, token }) {
     fields.delete('photo');
     fields.delete('removePhoto');
     const body = Object.fromEntries(fields);
+    if (data?.verification === 'VERIFIED') {
+      for (const key of ['department', 'batch']) body[key] = idOf(data[key]);
+    }
     for (const key of listFields) body[key] = body[key].split('\n').map(value => value.trim()).filter(Boolean);
     for (const key of numericFields) body[key] = Number(body[key]);
     await perform(async () => {
@@ -81,20 +84,20 @@ function Profile({ data, catalog, picture, perform, request, token }) {
       <h2>Academic and contact information</h2>
       {picture && <img src={picture} alt="Your profile photograph" className="student-photo"/>}
       {data?.verification && <p>Verification: <strong>{label(data.verification)}</strong>{data.reviewNote && <> · {data.reviewNote}</>}</p>}
-      <p className="text-secondary">Changing academic details sends your profile back for verification.</p>
+      <p className="text-secondary">Verified academic details are managed by the placement office.</p>
       <form onSubmit={save}>
         <div className="student-form-grid">
-          <label className="field"><span>Roll number</span><input className="form-control" name="rollNumber" required defaultValue={data?.rollNumber}/></label>
+          <label className="field"><span>Roll number</span><input className="form-control" name="rollNumber" required readOnly={data?.verification === 'VERIFIED'} defaultValue={data?.rollNumber}/></label>
           <label className="field"><span>Phone</span><input className="form-control" name="phone" type="tel" required defaultValue={data?.phone}/></label>
-          <label className="field"><span>Department</span><select className="form-select" name="department" required defaultValue={idOf(data?.department) ?? ''}>
+          <label className="field"><span>Department</span><select className="form-select" name="department" required disabled={data?.verification === 'VERIFIED'} defaultValue={idOf(data?.department) ?? ''}>
             <option value="">Choose a department</option>{departments.map(value => <option key={value._id} value={value._id}>{value.code} · {value.name}</option>)}
           </select></label>
-          <label className="field"><span>Academic batch</span><select className="form-select" name="batch" required defaultValue={idOf(data?.batch) ?? ''}>
+          <label className="field"><span>Academic batch</span><select className="form-select" name="batch" required disabled={data?.verification === 'VERIFIED'} defaultValue={idOf(data?.batch) ?? ''}>
             <option value="">Choose a batch</option>{batches.map(value => <option key={value._id} value={value._id}>{value.admissionYear}–{value.graduationYear}</option>)}
           </select></label>
           {[[ 'cgpa', 'B.Tech CGPA', 10 ], [ 'backlogs', 'Active backlogs', 100 ], [ 'ssc', 'SSC percentage', 100 ],
             [ 'intermediate', 'Intermediate or diploma percentage', 100 ]].map(([key, title, max]) =>
-            <label key={key} className="field"><span>{title}</span><input className="form-control" name={key} required
+            <label key={key} className="field"><span>{title}</span><input className="form-control" name={key} required readOnly={data?.verification === 'VERIFIED'}
               type="number" min="0" max={max} step={key === 'backlogs' ? 1 : 'any'} defaultValue={data?.[key]}/></label>)}
           {listFields.map(key => <label key={key} className="field"><span>{label(key)} (one per line)</span>
             <textarea name={key} rows="3" className="form-control" defaultValue={data?.[key]?.join('\n')}/></label>)}
@@ -124,13 +127,19 @@ function Profile({ data, catalog, picture, perform, request, token }) {
 
 function Announcements({ records }) {
   return records.length ? records.map(record => <article className="panel" key={record._id}>
-    <h2>{record.title}</h2><p className="student-pre">{record.body}</p><small>{when(record.createdAt)}</small>
+    <h3>{record.title}</h3><p className="student-pre">{record.body}</p>
+    <small>{when(record.publishedAt ?? record.createdAt)}{record.priority === 'IMPORTANT' && ' / Important'}</small>
   </article>) : <p>No announcements yet.</p>;
 }
 
 function Interviews({ records }) {
-  return records.length ? <ul>{records.map(record => <li key={record._id}>{record.round} · {when(record.startsAt)} · {record.location}{record.completedAt && ' · Completed'}</li>)}</ul>
-    : <p>No interviews scheduled.</p>;
+  if (!records.length) return <p>No interviews scheduled.</p>;
+  return <ul className="cpms-record-list">{records.map(record => <li key={record._id}>
+    <strong>{record.round}</strong>
+    <small>{when(record.startsAt)} / {record.location}
+      {record.cancelledAt ? ' / Cancelled' : record.completedAt ? ' / Completed' : ''}</small>
+    {record.instructions && <p className="student-pre mb-0">{record.instructions}</p>}
+  </li>)}</ul>;
 }
 
 function Applications({ data, section, act }) {
@@ -149,7 +158,9 @@ function Applications({ data, section, act }) {
         <button className="btn btn-outline-danger" onClick={() => act(record, 'withdraw')}>Withdraw application</button>}
     </>}
     {section === 'offers' && <>
-      <p>{record.drive?.salaryLpa} LPA · {record.offerResponse ? label(record.offerResponse) : 'Awaiting your response'}</p>
+      <p>{record.offerSalaryLpa ?? record.drive?.salaryLpa} LPA · {record.offerResponse ? label(record.offerResponse) : 'Awaiting your response'}</p>
+      {record.offerPublishedAt && <p>Published {when(record.offerPublishedAt)}</p>}
+      {record.offerNote && <p className="student-pre">{record.offerNote}</p>}
       {record.offerRespondedAt && <p>Responded {when(record.offerRespondedAt)}</p>}
       {!record.offerResponse && <>
         <button className="btn btn-primary me-2" onClick={() => act(record, 'offer', 'ACCEPTED')}>Accept offer</button>
@@ -164,7 +175,9 @@ export function StudentPortal({ session, request, signOut, updateUser, section }
   const [catalog, setCatalog] = useState(null);
   const [picture, setPicture] = useState('');
   const [page, setPage] = useState(1);
-  const [filters, setFilters] = useState({});
+  const location = useLocation();
+  const search = new URLSearchParams(location.search).get('search') ?? '';
+  const [filters, setFilters] = useState(() => search ? { search } : {});
   const [revision, refresh] = useState(0);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -191,7 +204,6 @@ export function StudentPortal({ session, request, signOut, updateUser, section }
     });
     return () => { live = false; };
   }, [section, page, filters, revision, token, request, signOut]);
-
 
   async function perform(operation, success, reload = true) {
     if (busy) return;
@@ -221,6 +233,7 @@ export function StudentPortal({ session, request, signOut, updateUser, section }
   }
 
   const groups = Object.fromEntries(data?.groups?.map(group => [group._id, group.count]) ?? []);
+  const recentApplications = data?.recentApplications ?? [];
   return <>
         <div className="section-heading"><h1>{studentPages[section]}</h1></div>
         <Feedback error>{error}</Feedback>
@@ -232,21 +245,43 @@ export function StudentPortal({ session, request, signOut, updateUser, section }
           }}>{confirmation.prompt}</ConfirmDialog>}
         {section !== 'settings' && data === undefined && !error && <Loading/>}
         {section === 'dashboard' && data && <>
-          <section className="panel student-welcome">
-            <div className="section-heading"><div><h2>Welcome, {session.user.name}</h2>
-              <p className="mb-0">Review your applications, interviews and upcoming drives.</p></div>
-              <Link to="/student/opportunities" className="btn btn-light">Browse opportunities <Icon name="arrow" size={16}/></Link></div>
+          <section className="cpms-intro cpms-campus-intro">
+            <div><h2>Welcome back, {session.user.name}</h2>
+              <p>Track opportunities, interviews, applications and offers from your placement cell.</p></div>
           </section>
-          <div className="metrics">{[
-            ['Profile completion', data.complete + '%'], ['Verification', label(data.verification)],
-            ['Eligible opportunities', data.eligible], ['Applications', Object.values(groups).reduce((sum, count) => sum + count, 0)],
-            ['Shortlisted', groups.SHORTLISTED ?? 0], ['Selected', groups.SELECTED ?? 0], ['Unread notifications', data.unread], ['Placement status', data.accepted ? 'Offer accepted' : 'No accepted offer'],
-          ].map(([title, value]) => <div className="panel metric" key={title}><span>{title}</span><strong>{value}</strong>
-            {title === 'Profile completion' && <progress className="student-progress" aria-label="Academic profile completion" max="100" value={data.complete}/>}</div>)}</div>
-          <section className="panel"><h2>Upcoming interviews</h2><Interviews records={data.upcoming}/></section>
-          <section className="panel"><h2>Upcoming placement drives</h2>{data.upcomingDrives.length ?
-            <ul>{data.upcomingDrives.map(record => <li key={record._id}>{record.title} · {when(record.driveDate)}</li>)}</ul> : <p>No upcoming drives.</p>}</section>
-          <h2>Recent announcements</h2><Announcements records={data.announcements}/>
+          <DashboardMetrics className="cpms-student-kpis" items={[
+            ['Eligible drives', data.eligible, 'briefcase'],
+            ['My applications', Object.values(groups).reduce((sum, count) => sum + count, 0), 'file'],
+            ['Upcoming interviews', data.interviewCount ?? 'Unavailable', 'calendar'],
+            ['Placement offers', data.offers ?? 'Unavailable', 'shield'], ['Unread notifications', data.unread, 'bell'],
+          ]}/>
+          <div className="cpms-dashboard-grid cpms-student-grid">
+            <DashboardPanel title="Profile completion" to="/student/profile">
+              <div className="cpms-profile-meter">
+                <div className="cpms-completion-ring" style={{ '--completion': data.complete + '%' }}><strong>{data.complete}%</strong></div>
+                <div><strong>Academic profile</strong><p className="text-secondary mb-0">{label(data.verification)}</p></div>
+              </div>
+            </DashboardPanel>
+            <DashboardPanel title="Latest announcements" to="/student/announcements"><Announcements records={data.announcements}/></DashboardPanel>
+            <DashboardPanel title="Eligible placement opportunities" to="/student/opportunities">
+              {data.eligiblePreview?.length ? <ul className="cpms-record-list">{data.eligiblePreview.map(record =>
+                <li className="cpms-eligible-row" key={record._id}>
+                  <div><strong>{record.company} / {record.title}</strong><small>{record.location} / {record.salaryLpa} LPA</small>
+                    <small>Apply by {when(record.deadline)}</small></div>
+                  <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() =>
+                    perform(() => request('recruitment/drives/' + record._id + '/apply', token, 'POST'), 'Application submitted.')}>Apply</button>
+                </li>)}</ul> : <p>No open opportunities match your profile.</p>}
+            </DashboardPanel>
+            <DashboardPanel title="My applications" to="/student/applications">
+              {recentApplications.length ? <ul className="cpms-record-list">{recentApplications.map(record =>
+                <li key={record._id}><strong>{record.drive?.title ?? 'Placement drive'}</strong><small>{label(record.status)}</small></li>)}</ul>
+                : <p>{data.recentApplications == null ? 'Recent applications are unavailable. Open My Applications to see your records.' : 'No applications yet.'}</p>}
+            </DashboardPanel>
+            <DashboardPanel title="Upcoming interviews" to="/student/calendar"><Interviews records={data.upcoming}/></DashboardPanel>
+            <DashboardPanel title="My placement offers" to="/student/offers">
+              <p>{data.accepted ? 'An offer has been accepted.' : data.offers === 0 ? 'No published offers yet.' : 'Check My Offers for your offer details and response options.'}</p>
+            </DashboardPanel>
+          </div>
         </>}
         {section === 'profile' && data !== undefined && catalog &&
           <Profile key={(data?.updatedAt ?? 'new') + (data?.resume?.uploadedAt ?? '')} data={data} catalog={catalog} picture={picture} perform={perform} request={request} token={token}/>}
@@ -256,14 +291,18 @@ export function StudentPortal({ session, request, signOut, updateUser, section }
             setPage(1);
             setFilters(Object.fromEntries([...new FormData(event.currentTarget)].filter(([, value]) => value)));
           }}>
-            <input className="form-control" name="search" aria-label="Search opportunities" placeholder="Company or job title"/>
+            <input className="form-control" name="search" defaultValue={search} aria-label="Search opportunities" placeholder="Company or job title"/>
             <select className="form-select" name="employmentType" aria-label="Employment type"><option value="">All employment types</option>
               {['FULL_TIME', 'INTERNSHIP', 'CONTRACT'].map(value => <option key={value} value={value}>{label(value)}</option>)}</select>
+            <select className="form-select" name="sort" aria-label="Sort opportunities">
+              <option value="deadline">Application deadline</option><option value="newest">Newest first</option><option value="salary">Highest salary</option>
+            </select>
             <button className="btn btn-outline-primary">Search</button>
           </form>
           {data?.records.length === 0 && <p>No matching opportunities.</p>}
           <div className="student-job-grid">{data?.records.map(record => <article className="panel student-job" key={record._id}>
-            <div className="job-heading"><span className="role-icon"><Icon name="briefcase"/></span><div>
+            <div className="job-heading"><span className="role-icon student-company-mark"><span aria-hidden="true">{record.company?.name?.split(/\s+/).slice(0, 2).map(part => part[0]).join('') || <Icon name="briefcase"/>}</span>
+              {record.company?.logo && <img src={record.company.logo} alt="" onError={event => event.currentTarget.hidden = true}/>}</span><div>
               <p className="text-secondary mb-1">{record.company?.name}</p><h2>{record.title}</h2></div></div>
             <p>{record.location} · {label(record.employmentType)}</p>
             <p><strong>₹{record.salaryLpa} LPA</strong> · Deadline {when(record.deadline)}</p>
@@ -293,6 +332,7 @@ export function StudentPortal({ session, request, signOut, updateUser, section }
           {data.records.length === 0 && <p>No notifications yet.</p>}
           {data.records.map(record => <article className="panel" key={record._id}><h2>{record.title}</h2><p>{record.body}</p>
             <small>{when(record.createdAt)}</small>
+            {record.destination && <Link className="btn btn-link btn-sm" to={'/student/' + record.destination}>Open update</Link>}
             {!record.read && <button className="btn btn-link btn-sm" onClick={() => perform(() => request('notifications/' + record._id + '/read', token, 'PATCH'))}>Mark as read</button>}
           </article>)}
         </>}

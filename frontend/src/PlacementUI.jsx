@@ -7,7 +7,6 @@ export const portals = {
   admin: { role: 'ADMIN', name: 'Administrator', navigation: 'Administration', icon: 'shield', description: 'Manage college settings, users, departments and audit history.' },
   officer: { role: 'PLACEMENT_OFFICER', name: 'Placement Officer', navigation: 'Placement office', icon: 'briefcase', description: 'Coordinate placement drives, verify students and publish outcomes.' },
   student: { role: 'STUDENT', name: 'Student', navigation: 'Student portal', icon: 'cap', description: 'Find opportunities, track applications and manage your career profile.' },
-  recruiter: { role: 'RECRUITER', name: 'Recruiter', navigation: 'Recruiter portal', icon: 'building', description: 'Manage company drives, review applicants and schedule interviews.' },
 };
 
 const icons = {
@@ -23,7 +22,7 @@ export function Icon({ name, size = 20 }) {
 }
 
 export function Brand({ name = 'College Placement Cell' }) {
-  return <Link to="/" className="placement-brand"><span className="brand-icon"><Icon name="cap"/></span><span>{name}</span></Link>;
+  return <Link to="/" className="placement-brand"><span className="brand-icon"><Icon name="cap"/></span><span><strong>{name}</strong>{name === 'CPMS' && <small>College Placement Management System</small>}</span></Link>;
 }
 
 export function Loading({ label = 'Loading…' }) {

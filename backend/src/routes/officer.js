@@ -1,10 +1,11 @@
+import { csv } from '../services/csv.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { AcademicBatch, AuditLog, Department, User } from '../models/administration.js';
 import { Notification } from '../models/notification.js';
-import { Application, Interview } from '../models/recruitment.js';
+import { publishedOffer, Application, Interview } from '../models/recruitment.js';
 import { Company, PlacementDrive } from '../models/placement.js';
-import { Announcement, Student } from '../models/students.js';
+import { Announcement, Student, visibleAnnouncement } from '../models/students.js';
 import { academicEligibility } from '../services/eligibility.js';
 
 const id = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid record ID');
@@ -26,24 +27,22 @@ const filters = z.object({
 });
 const reportFilters = z.object({
   department: id.optional(), batch: id.optional(), company: id.optional(),
-  status: z.enum(['APPLIED', 'SHORTLISTED', 'SELECTED', 'REJECTED', 'WITHDRAWN']).optional(),
+  status: z.enum(['APPLIED', 'SHORTLISTED', 'INTERVIEW_SCHEDULED', 'SELECTED', 'REJECTED', 'WITHDRAWN']).optional(),
   from: z.iso.date().optional(), to: z.iso.date().optional(),
 }).refine(input => !input.from || !input.to || input.from <= input.to, 'Start date must be on or before end date');
 
 const announcement = z.strictObject({
   title: z.string().trim().min(3).max(160), body: z.string().trim().min(5).max(3000),
-  audience: z.enum(['STUDENT', 'RECRUITER', 'ALL']),
+  audience: z.enum(['STUDENT', 'ALL']).default('STUDENT'),
+  department: id.nullable().optional(),
+  batch: id.nullable().optional(),
+  priority: z.enum(['NORMAL', 'IMPORTANT']).default('NORMAL'),
+  draft: z.boolean().optional(),
 });
 
 const studentRecords = filter => Student.find(filter)
   .populate('user', 'name email active').populate('department', 'name code').populate('batch', 'admissionYear graduationYear')
   .sort({ rollNumber: 1 }).lean();
-
-function csv(value) {
-  const string = String(value ?? '');
-  const safe = /^[\s]*[=+\-@]|^[\t\r\n]/.test(string) ? "'" + string : string;
-  return '"' + safe.replaceAll('"', '""') + '"';
-}
 
 export function officerRoutes({ authenticate, send, fail, parse }) {
   const router = Router();
@@ -56,17 +55,17 @@ export function officerRoutes({ authenticate, send, fail, parse }) {
   });
 
   router.get('/catalog', async (_req, res) => {
-    const [departments, batches, recruiters, companies] = await Promise.all([
+    const [departments, batches, companies, drives] = await Promise.all([
       Department.find({ archived: false }).select('name code').sort({ code: 1 }),
       AcademicBatch.find({ active: true }).select('admissionYear graduationYear').sort({ graduationYear: -1 }),
-      User.find({ role: 'RECRUITER', active: true }).select('name email').sort({ name: 1 }),
       Company.find({ archived: false }).select('name').sort({ name: 1 }),
+      PlacementDrive.find({ status: { $in: ['PUBLISHED', 'CLOSED', 'COMPLETED'] } }).select('title company').sort({ _id: -1 }).limit(100),
     ]);
-    send(res, { departments, batches, recruiters, companies });
+    send(res, { departments, batches, companies, drives });
   });
 
   router.get('/dashboard', async (_req, res) => {
-    const [registered, verified, profiles, companies, published, upcoming, groups, recentActivity] = await Promise.all([
+    const [registered, verified, profiles, companies, published, upcoming, groups, recentActivity, interviews, offers, announcements, upcomingCount, interviewCount, activeDrives] = await Promise.all([
       User.countDocuments({ role: 'STUDENT' }),
       Student.countDocuments({ verification: 'VERIFIED' }),
       Student.countDocuments(),
@@ -77,6 +76,13 @@ export function officerRoutes({ authenticate, send, fail, parse }) {
         verified: { $sum: { $cond: [{ $eq: ['$verification', 'VERIFIED'] }, 1, 0] } } } }]),
       AuditLog.find({ action: /^(Placement drive|Updated placement drive|Created placement drive|Reviewed student|Recorded student|Updated student)/ })
         .sort({ _id: -1 }).limit(8).select('actorEmail action createdAt'),
+      Interview.find({ startsAt: { $gt: new Date() }, cancelledAt: { $exists: false } }).sort({ startsAt: 1 }).limit(5)
+        .populate({ path: 'application', select: 'drive', populate: { path: 'drive', select: 'title' } }),
+      Application.countDocuments(publishedOffer),
+      Announcement.find(visibleAnnouncement).sort({ _id: -1 }).limit(4),
+      PlacementDrive.countDocuments({ status: 'PUBLISHED', driveDate: { $gte: new Date() } }),
+      Interview.countDocuments({ startsAt: { $gt: new Date() }, cancelledAt: { $exists: false } }),
+      PlacementDrive.countDocuments({ status: 'PUBLISHED', opensAt: { $lte: new Date() }, deadline: { $gt: new Date() } }),
     ]);
     const departmentRows = await Department.find({ _id: { $in: groups.map(group => group._id) } }).select('name').lean();
     const names = new Map(departmentRows.map(record => [String(record._id), record.name]));
@@ -112,7 +118,7 @@ export function officerRoutes({ authenticate, send, fail, parse }) {
       average: salaries.reduce((sum, value) => sum + value, 0) / salaries.length,
       median: salaries.length % 2 ? salaries[middle] : (salaries[middle - 1] + salaries[middle]) / 2,
     } : null;
-    send(res, { registered, verified, profiles, companies, published, upcoming, recentActivity,
+    send(res, { registered, verified, profiles, companies, published, upcoming, recentActivity, interviews, offers, announcements, upcomingCount, interviewCount, activeDrives,
       applicationGroups, placed, eligiblePopulation, selectionRate, salary, companySelections, monthlySelections,
       departments: groups.map(group => ({ ...group, name: names.get(String(group._id)), selected: departmentSelections.get(String(group._id)) ?? 0 })) });
   });
@@ -137,6 +143,12 @@ export function officerRoutes({ authenticate, send, fail, parse }) {
       studentRecords(filter).skip((query.page - 1) * 20).limit(20), Student.countDocuments(filter),
     ]);
     send(res, { records, total, page: query.page, limit: 20 });
+  });
+
+  router.get('/students/:id/profile', async (req, res) => {
+    const [record] = await studentRecords({ _id: parse(id, req.params.id) }).limit(1);
+    if (!record) fail(404, 'STUDENT_NOT_FOUND', 'Student profile not found');
+    send(res, record);
   });
 
   router.get('/students.csv', async (req, res) => {
@@ -240,7 +252,7 @@ export function officerRoutes({ authenticate, send, fail, parse }) {
     if (records.length > 10000) fail(413, 'REPORT_TOO_LARGE', 'Narrow the filters before viewing the report');
     return records.map(record => ({
       id: record._id, student: record.student?.user?.name, studentId: record.student?._id, rollNumber: record.student?.rollNumber,
-      department: record.student?.department?.name, batch: record.student?.batch ? record.student.batch.admissionYear + '–' + record.student.batch.graduationYear : null,
+      department: record.student?.department?.name, batch: record.student?.batch ? record.student.batch.admissionYear + 'â€“' + record.student.batch.graduationYear : null,
       company: record.drive?.company?.name, drive: record.drive?.title, driveId: record.drive?._id, salaryLpa: record.drive?.salaryLpa,
       status: record.status, updatedAt: record.updatedAt,
     }));
@@ -248,7 +260,7 @@ export function officerRoutes({ authenticate, send, fail, parse }) {
   router.get('/reports/applications', async (req, res) => {
     const query = parse(reportFilters, req.query);
     const records = await reportRows(query);
-    const counts = { APPLIED: 0, SHORTLISTED: 0, SELECTED: 0, REJECTED: 0, WITHDRAWN: 0 };
+    const counts = { APPLIED: 0, SHORTLISTED: 0, INTERVIEW_SCHEDULED: 0, SELECTED: 0, REJECTED: 0, WITHDRAWN: 0 };
     for (const record of records) counts[record.status] += 1;
     const selectedStudents = new Set(records.filter(record => record.status === 'SELECTED' && record.studentId)
       .map(record => String(record.studentId))).size;
@@ -265,7 +277,7 @@ export function officerRoutes({ authenticate, send, fail, parse }) {
       const groups = Map.groupBy(population, record => String(record[field]?._id ?? 'Unknown'));
       return [...groups.values()].map(group => {
         const value = group[0][field];
-        return { name: field === 'department' ? value?.name : value && value.admissionYear + '–' + value.graduationYear,
+        return { name: field === 'department' ? value?.name : value && value.admissionYear + 'â€“' + value.graduationYear,
           eligible: group.length, placed: group.filter(record => selectedIds.has(String(record._id))).length };
       });
     };
@@ -306,20 +318,66 @@ export function officerRoutes({ authenticate, send, fail, parse }) {
     res.attachment('placement-applications.csv').type('text/csv').send(rows.map(row => row.map(csv).join(',')).join('\r\n'));
   });
 
-  router.get('/announcements', async (_req, res) => {
-    send(res, await Announcement.find().sort({ _id: -1 }).limit(50));
-  });
-  router.post('/announcements', async (req, res) => {
-    const record = await Announcement.create({ ...parse(announcement, req.body), author: req.user._id });
-    const recipients = await User.distinct('_id', { active: true,
-      role: record.audience === 'ALL' ? { $in: ['STUDENT', 'RECRUITER', 'PLACEMENT_OFFICER'] } : record.audience });
+  async function announcementData(body) {
+    const { draft, ...data } = parse(announcement, body);
+    if (data.department && !await Department.exists({ _id: data.department, archived: false })) {
+      fail(400, 'INVALID_DEPARTMENT', 'Choose an active department');
+    }
+    if (data.batch && !await AcademicBatch.exists({ _id: data.batch, active: true })) {
+      fail(400, 'INVALID_BATCH', 'Choose an active academic batch');
+    }
+    return { ...data, department: data.department ?? null, batch: data.batch ?? null, draft };
+  }
+
+  async function notifyAnnouncement(record) {
+    const scope = { active: true, role: record.audience === 'ALL' ? { $in: ['STUDENT', 'PLACEMENT_OFFICER'] } : 'STUDENT' };
+    if (record.department || record.batch) {
+      scope.role = 'STUDENT';
+      scope._id = { $in: await Student.distinct('user', {
+        ...(record.department && { department: record.department }), ...(record.batch && { batch: record.batch }),
+      }) };
+    }
+    const recipients = await User.distinct('_id', scope);
     for (let offset = 0; offset < recipients.length; offset += 500) {
       await Notification.insertMany(recipients.slice(offset, offset + 500).map(recipient => ({
-        recipient, title: record.title, body: record.body,
+        recipient, title: record.title, body: record.body, destination: 'announcements',
       })));
     }
-    await audit(req, 'Created announcement', record._id);
+  }
+
+  router.get('/announcements', async (_req, res) => {
+    send(res, await Announcement.find({ archived: { $ne: true }, audience: { $in: ['STUDENT', 'ALL'] } }).sort({ createdAt: -1 }).limit(50));
+  });
+  router.post('/announcements', async (req, res) => {
+    const { draft, ...data } = await announcementData(req.body);
+    const record = await Announcement.create({ ...data, draft: draft ?? false, author: req.user._id,
+      ...(draft !== true && { publishedAt: new Date() }) });
+    if (!record.draft) await notifyAnnouncement(record);
+    await audit(req, record.draft ? 'Created announcement draft' : 'Published announcement', record._id);
     send(res, record, 201);
+  });
+  router.put('/announcements/:id', async (req, res) => {
+    const { draft: _draft, ...data } = await announcementData(req.body);
+    const record = await Announcement.findOneAndUpdate({ _id: parse(id, req.params.id), archived: { $ne: true }, draft: true },
+      { $set: data }, { new: true, runValidators: true });
+    if (!record) fail(409, 'ANNOUNCEMENT_UNAVAILABLE', 'Only active drafts can be edited');
+    await audit(req, 'Updated announcement draft', record._id);
+    send(res, record);
+  });
+  router.post('/announcements/:id/publish', async (req, res) => {
+    const record = await Announcement.findOneAndUpdate({ _id: parse(id, req.params.id), archived: { $ne: true }, draft: true },
+      { $set: { draft: false, publishedAt: new Date() } }, { new: true });
+    if (!record) fail(409, 'ANNOUNCEMENT_UNAVAILABLE', 'Only active drafts can be published');
+    await notifyAnnouncement(record);
+    await audit(req, 'Published announcement', record._id);
+    send(res, record);
+  });
+  router.delete('/announcements/:id', async (req, res) => {
+    const record = await Announcement.findOneAndUpdate({ _id: parse(id, req.params.id), archived: { $ne: true } },
+      { $set: { archived: true } });
+    if (!record) fail(404, 'ANNOUNCEMENT_NOT_FOUND', 'Announcement not found');
+    await audit(req, 'Archived announcement', record._id);
+    send(res, {});
   });
 
   return router;

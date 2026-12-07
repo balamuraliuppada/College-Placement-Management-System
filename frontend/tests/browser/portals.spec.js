@@ -1,14 +1,14 @@
-﻿import { expect, test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 
 const users = [
-  ['admin', 'Administration', 'Users', 'users'],
+  ['admin', 'Administration', 'Students', 'students'],
   ['officer', 'Placement office', 'Companies', 'companies'],
   ['student', 'Student portal', 'Opportunities', 'opportunities'],
-  ['recruiter', 'Recruiter portal', 'Placement drives', 'drives'],
 ];
 
 async function fillCredentials(page, account) {
-  await page.getByLabel('Email').fill(account + '@placement-demo.example.test');
+  const email = account === 'student' ? 'student@placement-demo.example.test' : account + '@cpms.in';
+  await page.getByLabel(/Email/).fill(email);
   await page.getByLabel('Password', { exact: true }).fill(process.env.DEMO_SEED_PASSWORD);
 }
 
@@ -30,7 +30,7 @@ for (const [account, navigation, item, section] of users) {
     await expect(page).toHaveURL(new RegExp(root + '/' + section + '$'));
     await expect(page.getByRole('heading', { level: 1, name: item })).toBeVisible();
     await page.goBack();
-    await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: /Overview|Dashboard|Welcome back/ })).toBeVisible();
     await page.goForward();
     await page.reload();
     await expect(page.getByRole('heading', { level: 1, name: item })).toBeVisible();
@@ -49,9 +49,9 @@ test('mobile public navigation opens the portal selector', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
   await page.getByRole('button', { name: 'Toggle public navigation' }).click();
-  await page.getByRole('navigation', { name: 'Public website' }).getByRole('link', { name: 'Statistics' }).click();
+  await page.getByRole('navigation', { name: 'Public website' }).getByRole('link', { name: 'Placement Statistics' }).click();
   await expect(page.getByRole('heading', { name: 'Placement statistics' })).toBeVisible();
-  await page.locator('.public-nav').getByRole('link', { name: 'Portal Login' }).click();
+  await page.locator('.public-nav').getByRole('link', { name: 'Login' }).click();
   await expect(page.getByRole('heading', { name: 'Choose your portal' })).toBeVisible();
 });
 
@@ -64,7 +64,7 @@ test('the API rejects correct credentials at a mismatched portal', async ({ page
   await expect(page).toHaveURL(/\/login\/student$/);
 });
 
-test('a newly registered student receives an officer-approved recruiter offer', async ({ browser, page: student }) => {
+test('an administrator-created student accepts an officer-published offer', async ({ browser, page: student }) => {
   test.setTimeout(240000);
   const suffix = Date.now().toString(36);
   const email = 'browser-student-' + suffix + '@example.test';
@@ -73,7 +73,7 @@ test('a newly registered student receives an officer-approved recruiter offer', 
   const job = 'Browser Workflow ' + suffix;
   const round = 'Technical interview';
   const password = process.env.DEMO_SEED_PASSWORD;
-  const recruiter = await browser.newPage({ baseURL: test.info().project.use.baseURL });
+  const administrator = await browser.newPage({ baseURL: test.info().project.use.baseURL });
   const officer = await browser.newPage({ baseURL: test.info().project.use.baseURL });
   const signIn = async (page, slug, accountEmail) => {
     await page.goto('/login/' + slug);
@@ -87,12 +87,14 @@ test('a newly registered student receives an officer-approved recruiter offer', 
   const date = offset => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 16);
 
   try {
-    await student.goto('/register');
-    await student.getByLabel('Full name').fill(name);
-    await student.getByLabel('Email').fill(email);
-    await student.getByLabel(/Password/).fill(password);
-    await student.getByRole('button', { name: 'Create student account' }).click();
-    await expect(student.getByRole('status')).toContainText('Student account created');
+    await signIn(administrator, 'admin', 'admin@cpms.in');
+    await administrator.goto('/admin/students');
+    await administrator.getByRole('button', { name: 'Add record' }).click();
+    await administrator.getByLabel('Name', {exact: true}).fill(name);
+    await administrator.getByLabel('Email').fill(email);
+    await administrator.getByLabel('Password').fill(password);
+    await administrator.getByRole('button', {name:'Save changes'}).click();
+    await expect(administrator.getByText(email)).toBeVisible();
     await signIn(student, 'student', email);
     await student.goto('/student/profile');
     await student.getByLabel('Roll number').fill(roll);
@@ -106,7 +108,7 @@ test('a newly registered student receives an officer-approved recruiter offer', 
     await student.getByRole('button', { name: 'Save profile' }).click();
     await expect(student.getByText('Pending', { exact: true })).toBeVisible();
 
-    await signIn(officer, 'officer', 'officer@placement-demo.example.test');
+    await signIn(officer, 'officer', 'officer@cpms.in');
     await officer.goto('/officer/students');
     await officer.getByLabel('Search records').fill(roll);
     await officer.getByRole('button', { name: 'Search', exact: true }).click();
@@ -115,51 +117,43 @@ test('a newly registered student receives an officer-approved recruiter offer', 
     await officer.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(record(officer, roll)).toContainText('VERIFIED');
 
-    await signIn(recruiter, 'recruiter', 'recruiter@placement-demo.example.test');
-    await recruiter.goto('/recruiter/drives');
-    await recruiter.getByRole('button', { name: 'New drive' }).click();
-    await recruiter.getByLabel('Company', { exact: true }).selectOption({ index: 1 });
-    await recruiter.getByLabel('Employment', { exact: true }).selectOption('FULL_TIME');
+    await officer.goto('/officer/drives');
+    await officer.getByRole('button', { name: 'Add record' }).click();
+    await officer.getByLabel('Company', { exact: true }).selectOption({ index: 1 });
+    await officer.getByLabel('Employment', { exact: true }).selectOption('FULL_TIME');
     for (const [label, value] of [['Job title', job], ['Job description', 'Isolated placement browser workflow fixture.'],
       ['Location', 'Campus'], ['Salary in INR LPA', '8'], ['Vacancies', '2'], ['Minimum CGPA', '0'],
       ['Maximum backlogs', '10'], ['Minimum SSC percentage', '0'], ['Minimum intermediate percentage', '0'],
       ['Selection rounds, comma-separated', round], ['Opens at', date(-1)], ['Deadline', date(5)], ['Drive date', date(7)]]) {
-      await recruiter.getByLabel(label, { exact: true }).fill(value);
+      await officer.getByLabel(label, { exact: true }).fill(value);
     }
-    await recruiter.getByRole('button', { name: 'Save', exact: true }).click();
-    await record(recruiter, job).getByRole('button', { name: /Submit/ }).click();
-    await expect(record(recruiter, job)).toContainText(/Submitted/i);
-
+    await officer.getByRole('button', { name: 'Save', exact: true }).click();
     await officer.goto('/officer/drives');
     await officer.getByLabel('Search records').fill(job);
     await officer.getByRole('button', { name: 'Search', exact: true }).click();
-    await record(officer, job).getByRole('button', { name: 'Approve', exact: true }).click();
     await record(officer, job).getByRole('button', { name: 'Publish', exact: true }).click();
     await expect(record(officer, job)).toContainText('PUBLISHED');
 
+    await student.goto('/student/notifications');
+    await expect(student.locator('article').filter({ hasText: job }).getByText('New placement drive', { exact: true })).toBeVisible();
     await student.goto('/student/opportunities');
     await student.getByLabel('Search opportunities').fill(job);
     await student.getByRole('button', { name: 'Search', exact: true }).click();
     await record(student, job).getByRole('button', { name: 'Apply' }).click();
     await expect(student.getByText('Application submitted.')).toBeVisible();
 
-    await recruiter.reload();
-    await record(recruiter, job).getByRole('button', { name: 'View applicants' }).click();
-    await record(recruiter, roll).getByRole('button', { name: 'Shortlist' }).click();
-    await record(recruiter, roll).getByRole('button', { name: 'Schedule interview' }).click();
-    await recruiter.getByLabel('Selection round').selectOption(round);
-    await recruiter.getByLabel('Start time').fill(date(2));
-    await recruiter.getByLabel('Location or meeting details').fill('Placement cell');
-    await recruiter.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(record(recruiter, roll)).toContainText(round);
-    await record(recruiter, roll).getByRole('button', { name: 'Recommend result' }).click();
-    await recruiter.getByLabel('Final recommendation').selectOption('SELECTED');
-    await recruiter.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(record(recruiter, roll)).toContainText('Awaiting officer approval');
-
     await officer.goto('/officer/applications');
     acceptBrowserDialog(officer);
-    await record(officer, roll).getByRole('button', { name: 'Approve result' }).click();
+    await record(officer, roll).getByRole('button', { name: 'Shortlist' }).click();
+    await record(officer, roll).getByRole('button', { name: 'Schedule interview' }).click();
+    await officer.getByLabel('Selection round').selectOption(round);
+    await officer.getByLabel('Start time').fill(date(2));
+    await officer.getByLabel('Location or meeting details').fill('Placement cell');
+    await officer.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(record(officer, roll)).toContainText(round);
+    acceptBrowserDialog(officer);
+    await record(officer, roll).getByRole('button', { name: 'Mark selected' }).click();
+    await record(officer, roll).getByRole('button', { name: 'Publish offer' }).click();
     await expect(record(officer, roll)).toContainText('SELECTED');
 
     await student.goto('/student/offers');
@@ -167,6 +161,6 @@ test('a newly registered student receives an officer-approved recruiter offer', 
     await student.getByRole('dialog').getByRole('button', { name: 'Accept offer' }).click();
     await expect(record(student, job)).toContainText('Accepted');
   } finally {
-    await Promise.all([recruiter.close(), officer.close()]);
+    await Promise.all([administrator.close(), officer.close()]);
   }
 });

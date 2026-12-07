@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 
 const { Schema, model } = mongoose;
-export const roles = ['ADMIN', 'PLACEMENT_OFFICER', 'STUDENT', 'RECRUITER'];
+export const roles = ['ADMIN', 'PLACEMENT_OFFICER', 'STUDENT'];
 
 export const User = model('User', new Schema({
   name: { type: String, required: true },

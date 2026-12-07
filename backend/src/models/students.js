@@ -34,4 +34,18 @@ export const Announcement = model('Announcement', new Schema({
   body: { type: String, required: true },
   audience: { type: String, enum: ['STUDENT', 'RECRUITER', 'ALL'], required: true },
   author: ref('User'),
+  department: { type: Schema.Types.ObjectId, ref: 'Department' },
+  batch: { type: Schema.Types.ObjectId, ref: 'AcademicBatch' },
+  priority: { type: String, enum: ['NORMAL', 'IMPORTANT'], default: 'NORMAL' },
+  draft: { type: Boolean, default: false },
+  archived: { type: Boolean, default: false },
+  publishedAt: Date,
 }, { timestamps: true }));
+
+export const visibleAnnouncement = { audience: { $in: ['STUDENT', 'ALL'] }, draft: { $ne: true }, archived: { $ne: true } };
+
+export function studentAnnouncementScope(profile) {
+  return { ...visibleAnnouncement, $and: ['department', 'batch'].map(key => ({
+    $or: [{ [key]: null }, ...(profile?.[key] ? [{ [key]: profile[key]._id ?? profile[key] }] : [])],
+  })) };
+}
