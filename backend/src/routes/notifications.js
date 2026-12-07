@@ -8,6 +8,9 @@ const page = z.coerce.number().int().min(1).max(10000).default(1);
 export function notificationRoutes({ authenticate, send, fail, parse }) {
   const router = Router();
   router.use(authenticate);
+  router.get('/unread', async (req, res) => {
+    send(res, { unread: await Notification.countDocuments({ recipient: req.user._id, read: false }) });
+  });
   router.get('/', async (req, res) => {
     const recipient = req.user._id;
     const current = parse(page, req.query.page);

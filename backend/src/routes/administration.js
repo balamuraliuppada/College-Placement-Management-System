@@ -1,7 +1,7 @@
 import { Company, PlacementDrive } from '../models/placement.js';
+import { csv } from '../services/csv.js';
 import { Student } from '../models/students.js';
 import { Application } from '../models/recruitment.js';
-import { recruiterRoutes } from './recruiter.js';
 import { studentRoutes } from './student.js';
 import { notificationRoutes } from './notifications.js';
 import { resumeRoutes } from './resumes.js';
@@ -38,7 +38,6 @@ export function administrationRoutes(secret) {
   router.use('/files', resumeRoutes({ authenticate, send, fail, parse }));
   router.use('/notifications', notificationRoutes({ authenticate, send, fail, parse }));
   router.use('/student', studentRoutes({ authenticate, send, fail, parse }));
-  router.use('/recruiter', recruiterRoutes({ authenticate, send, fail, parse }));
 
   const admin = Router();
   admin.use(authenticate, (req, _res, next) => {
@@ -54,8 +53,8 @@ export function administrationRoutes(secret) {
   admin.get('/dashboard', async (_req, res) => {
     const now = new Date();
     const [groups, departments, academicBatches, recentActivity, activeCompanies, activeDrives,
-      eligibility, selections, responses, reviewGroups] = await Promise.all([
-      User.aggregate([{ $group: { _id: '$role', count: { $sum: 1 }, active: { $sum: { $cond: ['$active', 1, 0] } } } }]),
+      eligibility, selections, responses, reviewGroups, totalDrives, topPackage, inProgress, studentProfiles] = await Promise.all([
+      User.aggregate([{ $match: { role: { $in: roles } } }, { $group: { _id: '$role', count: { $sum: 1 }, active: { $sum: { $cond: ['$active', 1, 0] } } } }]),
       Department.countDocuments(),
       AcademicBatch.countDocuments(),
       AuditLog.find().sort({ _id: -1 }).limit(8).lean(),
@@ -68,16 +67,29 @@ export function administrationRoutes(secret) {
       Application.distinct('student', { status: 'SELECTED' }),
       Application.distinct('student', { status: 'SELECTED', offerResponse: 'ACCEPTED' }),
       Student.aggregate([{ $group: { _id: '$verification', count: { $sum: 1 } } }]),
+      PlacementDrive.countDocuments(),
+      Application.aggregate([{ $match: { status: 'SELECTED' } },
+        { $lookup: { from: PlacementDrive.collection.name, localField: 'drive', foreignField: '_id', as: 'drive' } },
+        { $unwind: '$drive' }, { $group: { _id: null, amount: { $max: '$drive.salaryLpa' } } }]),
+      Application.distinct('student', { status: { $in: ['APPLIED', 'SHORTLISTED', 'INTERVIEW_SCHEDULED'] } }),
+      Student.find().select('user').populate('user', 'role').lean(),
     ]);
     const selected = new Set(selections.map(String));
+    const inProgressSet = new Set(inProgress.map(String));
+    const profiles = studentProfiles.filter(row => row.user?.role === 'STUDENT');
+    const selectedStudents = profiles.filter(row => selected.has(String(row._id))).length;
+    const reviewing = profiles.filter(row => !selected.has(String(row._id)) && inProgressSet.has(String(row._id))).length;
+    const totalStudents = groups.find(row => row._id === 'STUDENT')?.count ?? 0;
     const placementGroups = [...Map.groupBy(eligibility, record => String(record.department?._id)).values()].map(records => ({
+      code: records[0].department?.code,
       name: records[0].department?.name ?? 'Unknown department', eligible: records.length,
       selected: records.filter(record => selected.has(String(record._id))).length,
     }));
     const selectedEligible = placementGroups.reduce((sum, group) => sum + group.selected, 0);
     send(res, { groups, departments, academicBatches, recentActivity, activeCompanies, activeDrives,
       acceptedOffers: responses.length, selectionRate: eligibility.length ? 100 * selectedEligible / eligibility.length : null,
-      placementGroups, reviewGroups });
+      placementGroups, reviewGroups, totalDrives, selectedStudents, highestPackage: topPackage[0]?.amount ?? null,
+      placementStatus: { Selected: selectedStudents, 'In process': reviewing, 'Not placed': totalStudents - selectedStudents - reviewing } });
   });
 
   const settings = z.strictObject({
@@ -105,7 +117,7 @@ export function administrationRoutes(secret) {
   admin.post('/users/:id/password', async (req, res) => {
     const target = parse(id, req.params.id);
     const input = parse(z.strictObject({ password }), req.body);
-    const user = await User.findOneAndUpdate({ _id: target, role: { $ne: 'ADMIN' } },
+    const user = await User.findOneAndUpdate({ _id: target, role: { $in: ['PLACEMENT_OFFICER', 'STUDENT'] } },
       { $set: { passwordHash: await bcrypt.hash(input.password, 12) }, $inc: { tokenVersion: 1 },
         $unset: { passwordResetDigest: 1, passwordResetExpiresAt: 1 } });
     if (!user) fail(404, 'MANAGED_USER_NOT_FOUND', 'Managed account not found');
@@ -129,23 +141,110 @@ export function administrationRoutes(secret) {
     send(res, { records, total, page, limit });
   });
 
-  admin.get('/users', async (req, res) => {
-    const { page, limit, search, role, active } = parse(pagination, req.query);
-    const filter = {};
-    if (search) {
-      const pattern = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-      filter.$or = [{ name: pattern }, { email: pattern }];
-    }
-    if (role) filter.role = role;
-    if (active !== undefined) filter.active = active === 'true';
-    const [records, total] = await Promise.all([
-      User.find(filter).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit),
-      User.countDocuments(filter),
-    ]);
-    send(res, { records: records.map(publicUser), total, page, limit });
+  const accountFilters = pagination.extend({
+    department: id.optional(), batch: id.optional(), placement: z.enum(['SELECTED', 'IN_PROCESS', 'NOT_PLACED']).optional(),
   });
 
-  const managedRole = z.enum(['PLACEMENT_OFFICER', 'STUDENT', 'RECRUITER']);
+  async function accountQuery(query) {
+    const filter = { role: query.role ?? { $in: roles } };
+    if (query.active !== undefined) filter.active = query.active === 'true';
+    const profiles = query.role === 'STUDENT';
+    const criteria = { ...(query.department && { department: query.department }), ...(query.batch && { batch: query.batch }) };
+    if (query.placement) {
+      const [selected, pending] = await Promise.all([
+        Application.distinct('student', { status: 'SELECTED' }),
+        Application.distinct('student', { status: { $in: ['APPLIED', 'SHORTLISTED', 'INTERVIEW_SCHEDULED'] } }),
+      ]);
+      if (query.placement === 'NOT_PLACED' && !query.department && !query.batch) {
+        filter._id = { $nin: await Student.distinct('user', { _id: { $in: [...selected, ...pending] } }) };
+      } else {
+        criteria._id = query.placement === 'SELECTED' ? { $in: selected } : query.placement === 'IN_PROCESS'
+          ? { $in: pending, $nin: selected } : { $nin: [...selected, ...pending] };
+      }
+    }
+    if (Object.keys(criteria).length) filter._id = { $in: await Student.distinct('user', criteria) };
+    if (query.search) {
+      const escaped = query.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const pattern = new RegExp(escaped, 'i');
+      filter.$or = [{ name: pattern }, { email: pattern }];
+      if (profiles) filter.$or.push({ _id: { $in: await Student.distinct('user', { rollNumber: pattern }) } });
+    }
+    return { filter, profiles };
+  }
+
+  async function attachProfiles(accounts) {
+    const profiles = await Student.find({ user: { $in: accounts.map(account => account._id) } })
+      .populate('department', 'name').populate('batch', 'admissionYear graduationYear').lean();
+    const [selected, active] = await Promise.all([
+      Application.distinct('student', { student: { $in: profiles.map(profile => profile._id) }, status: 'SELECTED' }),
+      Application.distinct('student', { student: { $in: profiles.map(profile => profile._id) }, status: { $in: ['APPLIED', 'SHORTLISTED', 'INTERVIEW_SCHEDULED'] } }),
+    ]);
+    const selectedIds = new Set(selected.map(String));
+    const activeIds = new Set(active.map(String));
+    const byAccount = new Map(profiles.map(profile => [String(profile.user), profile]));
+    return accounts.map(account => {
+      const profile = byAccount.get(String(account._id));
+      return { ...publicUser(account), profile, placement: selectedIds.has(String(profile?._id)) ? 'Selected'
+        : activeIds.has(String(profile?._id)) ? 'In process' : 'Not placed' };
+    });
+  }
+
+  admin.get('/users', async (req, res) => {
+    const query = parse(accountFilters, req.query);
+    const { page, limit } = query;
+    const { filter, profiles } = await accountQuery(query);
+    const [records, total] = await Promise.all([
+      User.find(filter).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+      User.countDocuments(filter),
+    ]);
+    send(res, { records: profiles ? await attachProfiles(records) : records.map(publicUser), total, page, limit });
+  });
+
+  admin.get('/students.csv', async (req, res) => {
+    const query = parse(accountFilters, { ...req.query, role: 'STUDENT' });
+    const { filter } = await accountQuery(query);
+    const accounts = await User.find(filter).sort({ name: 1, _id: 1 }).limit(10001).lean();
+    if (accounts.length > 10000) fail(413, 'EXPORT_TOO_LARGE', 'Narrow the filters before exporting');
+    const rows = [['Name', 'Email', 'Roll number', 'Department', 'Graduation year', 'CGPA', 'Backlogs', 'Contact', 'Active', 'Placement']];
+    for (const record of await attachProfiles(accounts)) {
+      const { profile } = record;
+      rows.push([record.name, record.email, profile?.rollNumber, profile?.department?.name, profile?.batch?.graduationYear,
+        profile?.cgpa, profile?.backlogs, profile?.phone, record.active ? 'Yes' : 'No', record.placement]);
+    }
+    res.attachment('college-students.csv').type('text/csv').send(rows.map(row => row.map(csv).join(',')).join('\r\n'));
+  });
+
+  admin.get('/student-catalog', async (_req, res) => {
+    const [departments, batches] = await Promise.all([
+      Department.find({ archived: false }).select('name code').sort({ name: 1 }),
+      AcademicBatch.find({ active: true }).select('admissionYear graduationYear').sort({ graduationYear: 1 }),
+    ]);
+    send(res, { departments, batches });
+  });
+
+  admin.put('/student-profiles/:id', async (req, res) => {
+    const user = parse(id, req.params.id);
+    const input = parse(z.strictObject({
+      rollNumber: z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{2,32}$/),
+      department: id, batch: id, cgpa: z.number().min(0).max(10),
+      backlogs: z.number().int().min(0).max(100),
+      ssc: z.number().min(0).max(100), intermediate: z.number().min(0).max(100),
+      phone: z.string().trim().regex(/^\+?[0-9 ()-]{7,22}$/),
+    }), req.body);
+    const references = await Promise.all([
+      User.exists({ _id: user, role: 'STUDENT' }),
+      Department.exists({ _id: input.department, archived: false }),
+      AcademicBatch.exists({ _id: input.batch, active: true }),
+    ]);
+    if (references.some(record => !record)) fail(400, 'INVALID_PROFILE_REFERENCE', 'Choose a student, active department and active batch');
+    const record = await Student.findOneAndUpdate({ user },
+      { $set: { ...input, verification: 'PENDING', reviewNote: '' }, $unset: { reviewedBy: 1 }, $inc: { __v: 1 } },
+      { new: true, upsert: true, runValidators: true });
+    await audit(req, 'Updated student academic record', record._id);
+    send(res, record);
+  });
+
+  const managedRole = z.enum(['PLACEMENT_OFFICER', 'STUDENT']);
   admin.post('/users', async (req, res) => {
     const input = parse(z.strictObject({ name, email, password, role: managedRole }), req.body);
     const user = await User.create({
@@ -159,7 +258,7 @@ export function administrationRoutes(secret) {
     const input = parse(z.strictObject({ name, email, role: managedRole, active: z.boolean() })
       .partial().refine(value => Object.keys(value).length > 0, 'Provide changes'), req.body);
     const user = await User.findOneAndUpdate({
-      _id: parse(id, req.params.id), role: { $ne: 'ADMIN' },
+      _id: parse(id, req.params.id), role: { $in: ['PLACEMENT_OFFICER', 'STUDENT'] },
     }, { $set: input, ...((input.email !== undefined || input.role !== undefined || input.active !== undefined) && {
       $inc: { tokenVersion: 1 }, $unset: { passwordResetDigest: 1, passwordResetExpiresAt: 1 },
     }) }, { new: true, runValidators: true });

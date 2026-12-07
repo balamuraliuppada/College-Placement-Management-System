@@ -60,14 +60,6 @@ aside button:hover, aside .selected { background: #243657; color: white; }
 }
 .report-chart { height: 15rem; }
 
-.public-site { max-width: 72rem; }
-.public-nav { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; padding-block: 1.2rem; }
-.public-nav nav { display: flex; flex-wrap: wrap; gap: .75rem; }
-.public-nav nav a { padding: .35rem; }
-.public-nav nav .active { font-weight: 700; }
-.public-hero { background: #0f172a; color: #f8fafc; padding: clamp(1.5rem, 5vw, 3rem); border-radius: 1rem; margin-bottom: 1rem; }
-.public-hero h1 { font-size: clamp(1.7rem, 5vw, 3rem); }
-
 
 /* Shared placement portal design system */
 :root {
@@ -110,20 +102,12 @@ aside button:hover, aside .selected { background: #4338ca; color: #fff; }
 .signin { background: radial-gradient(ellipse at 10% 10%,rgba(99,102,241,.17),transparent 55%),var(--placement-canvas); }
 .signin .panel { border-radius: 1.4rem; padding: clamp(1.25rem,4vw,2.5rem); box-shadow: var(--placement-shadow); }
 .signin .btn-primary { min-height: 2.75rem; }
-.public-site { max-width: 78rem; padding-bottom: 4rem; }
-.public-nav nav a { text-decoration: none; color: var(--placement-muted); border-radius: .5rem; }
-.public-nav nav a.active { color: var(--bs-link-color); background: var(--bs-primary-bg-subtle); }
-.public-hero { background: radial-gradient(ellipse at 90% 0%,#5146b9,transparent 65%),linear-gradient(125deg,#111b35,#25265e); padding: clamp(2rem,6vw,5rem); border-radius: 1.5rem; }
-.public-hero h1 { max-width: 22ch; line-height: 1.12; }
-.public-hero p { max-width: 65ch; }
 @media (max-width: 700px) {
   .portal { grid-template-columns: minmax(0,1fr); }
   .portal > aside { position: static; height: auto; padding: 1rem; }
   aside nav { flex-wrap: nowrap; overflow-x: auto; padding-bottom: .4rem; }
   aside button { flex: 0 0 auto; white-space: nowrap; }
   .workspace header { padding: .75rem 1rem; }
-  .public-nav nav { width: 100%; overflow-x: auto; flex-wrap: nowrap; }
-  .public-nav nav a { white-space: nowrap; }
 }
 @media print {
   .portal { display: block; }
@@ -174,33 +158,6 @@ aside button:hover, aside .selected { background: #4338ca; color: #fff; }
 .visual-first { left: 11%; top: 26%; transform: rotate(-13deg); }
 .visual-second { right: 8%; top: 18%; transform: rotate(10deg); }
 .visual-third { right: 14%; bottom: 11%; transform: rotate(7deg); }
-.public-site { width: min(calc(100% - 2rem),76rem); margin: auto; padding-bottom: 1rem; }
-.public-nav { gap: .9rem; min-height: 5.25rem; }
-.public-nav nav { justify-content: center; gap: .25rem; font-size: .88rem; }
-.public-controls { display: flex; align-items: center; gap: .55rem; }
-.public-menu { display: none; }
-.public-hero { display: grid; grid-template-columns: 1.4fr 1fr; align-items: center; gap: 1rem; margin-bottom: 1.5rem; border-radius: 1.15rem; background: #151e3d; padding: clamp(1.5rem,5vw,3.75rem); }
-.public-hero h1 { font-size: clamp(2rem,4vw,3.4rem); font-weight: 760; }
-.public-hero p { color: #dbe2fb; max-width: 44ch; }
-.public-hero .hero-label { display: flex; align-items: center; gap: .5rem; font-size: .86rem; font-weight: 650; }
-.public-section { margin-block: 2rem; scroll-margin-top: 1rem; }
-.public-section > h1,.public-section > h2 { font-weight: 740; margin-bottom: 1rem; }
-.public-section h2 { font-size: clamp(1.35rem,3vw,1.8rem); }
-.public-section h3 { font-size: 1rem; font-weight: 720; }
-.public-metrics,.public-card-grid { display: grid; gap: .8rem; grid-template-columns: repeat(5,minmax(0,1fr)); }
-.public-card-grid { grid-template-columns: repeat(auto-fill,minmax(min(100%,17rem),1fr)); }
-.public-metric { display: flex; flex-direction: column; align-items: flex-start; gap: .35rem; margin: 0; }
-.public-metric strong { font-size: 1.8rem; font-variant-numeric: tabular-nums; }
-.public-metric > span:last-child,.public-record p,.public-steps p { color: var(--placement-muted); font-size: .9rem; }
-.public-record { display: flex; align-items: flex-start; gap: .75rem; margin: 0; }
-.public-record p { margin: 0; }
-.company-mark img { width: 85%; height: 85%; object-fit: contain; }
-.public-steps { position: relative; display: grid; grid-template-columns: repeat(4,1fr); gap: 1rem; padding: 0; list-style: none; }
-.public-steps::before { content: ''; position: absolute; inset: 1.25rem 10% auto 0; border-top: 2px solid var(--placement-border); }
-.public-steps .role-icon { position: relative; margin-bottom: .85rem; }
-.public-footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem; border-top: 1px solid var(--placement-border); padding-block: 1rem; }
-.public-footer > div { display: flex; flex-wrap: wrap; gap: 1rem; }
-.public-footer > div a { font-size: .9rem; }
 .placement-loading { display: grid; gap: .65rem; padding: 1rem; width: 100%; max-width: 46rem; }
 .placement-loading span:not(.visually-hidden) { width: 100%; height: .85rem; background: var(--placement-border); border-radius: 1rem; animation: loading-pulse 1.5s ease-in-out infinite alternate; }
 .placement-loading span:nth-child(3) { width: 72%; }
@@ -238,9 +195,6 @@ aside button:hover, aside .selected { background: #4338ca; color: #fff; }
   .sidebar-collapsed .dashboard-sidebar nav a { justify-content: center; padding-inline: .25rem; }
 }
 @media (max-width: 1050px) {
-  .public-nav nav { display: none; order: 3; width: 100%; }
-  .public-nav nav.expanded { display: flex; flex-wrap: wrap; justify-content: flex-start; padding-bottom: .5rem; }
-  .public-menu { display: inline-flex; }
   .role-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 @media (max-width: 820px) {
@@ -251,16 +205,11 @@ aside button:hover, aside .selected { background: #4338ca; color: #fff; }
   .dashboard-sidebar nav { overflow: visible; }
   .mobile-menu { display: inline-flex; }
   .desktop-menu,.profile-name { display: none; }
-  .public-metrics { grid-template-columns: repeat(auto-fit,minmax(min(100%,9rem),1fr)); }
 }
 @media (max-width: 610px) {
-  .auth-grid,.public-hero { grid-template-columns: 1fr; }
+  .auth-grid { grid-template-columns: 1fr; }
   .auth-art { display: none; }
-  .public-hero .placement-visual { width: min(65%,12rem); }
-  .public-steps { grid-template-columns: 1fr 1fr; }
-  .public-steps::before,.dashboard-crumbs { display: none; }
-  .public-controls > .theme-control { order: 3; }
-  .public-nav nav { padding-bottom: .25rem; }
+  .dashboard-crumbs { display: none; }
 }
 @media (max-width: 390px) { .role-grid { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) {

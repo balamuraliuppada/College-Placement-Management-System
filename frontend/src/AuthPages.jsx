@@ -1,10 +1,10 @@
-﻿import React, { useState } from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Brand, Icon, PlacementVisual, portals } from './PlacementUI.jsx';
+import { Brand, Icon, portals } from './PlacementUI.jsx';
 
 export function PortalSelection({ themeControl, currentPortal }) {
   return <div className="entry-page">
-    <header className="entry-header"><Brand/>{themeControl}</header>
+    <header className="entry-header"><Brand name="CPMS"/>{themeControl}</header>
     <main className="portal-selection">
       <h1>Choose your portal</h1>
       <p className="text-secondary">Select the workspace that matches your college placement account.</p>
@@ -22,10 +22,10 @@ export function PortalSelection({ themeControl, currentPortal }) {
 
 export function AuthLayout({ title, role, themeControl, children }) {
   return <div className="entry-page">
-    <header className="entry-header"><Brand/>{themeControl}</header>
+    <header className="entry-header"><Brand name="CPMS"/>{themeControl}</header>
     <main className="auth-grid">
       <section className="auth-art">
-        <div><PlacementVisual icon={role?.icon}/><h2>{role?.navigation ?? 'College Placement Cell'}</h2>
+        <div><span className="auth-role-icon"><Icon name={role?.icon ?? 'cap'} size={32}/></span><h2>{role?.navigation ?? 'College Placement Cell'}</h2>
           <p>{role?.description ?? 'Your college placement workspace.'}</p></div>
       </section>
       <section className="auth-content">
@@ -46,6 +46,9 @@ export function LoginForm({ onLogin, slug }) {
     event.preventDefault();
     if (busy) return;
     const body = Object.fromEntries(new FormData(event.currentTarget));
+    if (slug === 'student' && !body.email.includes('@')) {
+      body.email = body.email.trim().toUpperCase();
+    }
     setBusy(true);
     setError('');
     try { await onLogin(body); }
@@ -54,9 +57,9 @@ export function LoginForm({ onLogin, slug }) {
   }
   return <form onSubmit={submit}>
     <fieldset disabled={busy}>
-      <div className="auth-field"><label htmlFor="login-email">Email</label>
+      <div className="auth-field"><label htmlFor="login-email">{slug === 'student' ? 'Email or roll number' : 'Email'}</label>
         <div className="auth-input"><Icon name="mail"/><input className="form-control" id="login-email" name="email"
-          type="email" autoComplete="username" required/></div>
+          type={slug === 'student' ? 'text' : 'email'} autoComplete="username" required/></div>
       </div>
       <div className="auth-field"><label htmlFor="login-password">Password</label>
         <div className="auth-input auth-password"><Icon name="lock"/><input className="form-control" id="login-password"

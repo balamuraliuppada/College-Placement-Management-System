@@ -2,11 +2,12 @@ const secured = ['bearer'];
 const routes = {
   Public: { '/public/overview': ['GET'] },
   Authentication: {
-    '/auth/login': ['POST'], '/auth/refresh': ['POST'], '/auth/logout': ['POST'],
+    '/auth/login': ['POST'], '/auth/account': ['PATCH'], '/auth/password': ['POST'], '/auth/refresh': ['POST'], '/auth/logout': ['POST'],
     '/auth/me': ['GET'], '/auth/forgot-password': ['POST'], '/auth/reset-password': ['POST'],
   },
   Administration: {
     '/admin/dashboard': ['GET'], '/admin/settings': ['GET', 'PUT'], '/admin/profile': ['PATCH'],
+    '/admin/students.csv': ['GET'], '/admin/student-catalog': ['GET'], '/admin/student-profiles/{id}': ['PUT'],
     '/admin/users': ['GET', 'POST'], '/admin/users/{id}': ['PATCH'], '/admin/users/{id}/password': ['POST'],
     '/admin/departments': ['GET', 'POST'], '/admin/departments/{id}': ['PUT'],
     '/admin/academic-batches': ['GET', 'POST'], '/admin/academic-batches/{id}': ['PUT'], '/admin/audit-logs': ['GET'],
@@ -15,44 +16,40 @@ const routes = {
     '/placement/companies': ['GET', 'POST'], '/placement/companies/{id}': ['PUT'], '/placement/companies/{id}/archive': ['PATCH'],
     '/placement/drives': ['GET', 'POST'], '/placement/drives/{id}': ['GET', 'PUT'], '/placement/drives/{id}/transition': ['POST'],
     '/officer/catalog': ['GET'], '/officer/dashboard': ['GET'], '/officer/students': ['GET', 'POST'],
-    '/officer/students.csv': ['GET'], '/officer/student-accounts': ['GET'], '/officer/students/{id}': ['PUT'],
+    '/officer/students.csv': ['GET'], '/officer/student-accounts': ['GET'], '/officer/students/{id}': ['PUT'], '/officer/students/{id}/profile': ['GET'],
     '/officer/students/{id}/review': ['POST'], '/officer/drives/{id}/eligibility': ['GET'],
-    '/officer/reports/applications': ['GET'], '/officer/reports/applications.csv': ['GET'], '/officer/announcements': ['GET', 'POST'],
+    '/officer/reports/applications': ['GET'], '/officer/reports/applications.csv': ['GET'], '/officer/announcements': ['GET', 'POST'], '/officer/announcements/{id}': ['PUT', 'DELETE'],
+    '/officer/announcements/{id}/publish': ['POST'],
   },
   Student: {
-    '/student/register': ['POST'], '/student/account': ['PATCH'], '/student/password': ['POST'],
+    '/student/account': ['PATCH'], '/student/password': ['POST'],
     '/student/catalog': ['GET'], '/student/profile': ['GET', 'PUT'], '/student/photo': ['GET'],
     '/student/opportunities': ['GET'], '/student/applications': ['GET'],
     '/student/applications/{id}/withdraw': ['POST'], '/student/applications/{id}/offer': ['POST'],
     '/student/calendar': ['GET'], '/student/announcements': ['GET'], '/student/dashboard': ['GET'],
   },
-  Recruiter: {
-    '/recruiter/catalog': ['GET'], '/recruiter/companies/{id}': ['PATCH'], '/recruiter/dashboard': ['GET'],
-    '/recruiter/applications/{id}/candidate': ['GET'], '/recruiter/selected.csv': ['GET'], '/recruiter/announcements': ['GET'],
-  },
   Recruitment: {
     '/recruitment/drives/{id}/apply': ['POST'], '/recruitment/applications': ['GET'],
-    '/recruitment/applications/{id}/status': ['POST'], '/recruitment/applications/{id}/recommendation': ['POST'],
-    '/recruitment/applications/{id}/approve-result': ['POST'], '/recruitment/applications/{id}/interviews': ['POST'],
-    '/recruitment/applications/{id}/interviews/{interviewId}/feedback': ['PATCH'], '/recruitment/interviews': ['GET'],
+    '/recruitment/applications/{id}/status': ['POST'], '/recruitment/applications/{id}/publish-offer': ['POST'], '/recruitment/applications/{id}/offer': ['PATCH'], '/recruitment/applications/{id}/interviews': ['POST'],
+    '/recruitment/applications/{id}/interviews/{interviewId}/feedback': ['PATCH'], '/recruitment/interviews': ['GET'], '/recruitment/interviews/{id}': ['PATCH', 'DELETE'],
   },
   Files: {
-    '/files/me/resume': ['GET', 'PUT', 'DELETE'], '/files/students/{id}/resume': ['GET'], '/files/applications/{id}/resume': ['GET'],
+    '/files/me/resume': ['GET', 'PUT', 'DELETE'], '/files/students/{id}/resume': ['GET'],
   },
-  Notifications: { '/notifications': ['GET'], '/notifications/read-all': ['PATCH'], '/notifications/{id}/read': ['PATCH'] },
+  Notifications: { '/notifications': ['GET'], '/notifications/unread': ['GET'], '/notifications/read-all': ['PATCH'], '/notifications/{id}/read': ['PATCH'] },
 };
-const publicPaths = new Set(['/public/overview', '/auth/login', '/auth/forgot-password', '/auth/reset-password', '/student/register']);
+const publicPaths = new Set(['/public/overview', '/auth/login', '/auth/forgot-password', '/auth/reset-password']);
 const cookiePaths = new Set(['/auth/refresh', '/auth/logout']);
 const bodyFields = {
-  '/auth/login': ['email', 'password'], '/auth/forgot-password': ['email'], '/auth/reset-password': ['token', 'password'],
-  '/student/register': ['name', 'email', 'password'], '/student/password': ['currentPassword', 'newPassword'],
+  '/auth/login': ['email', 'password'], '/auth/account': ['name'], '/auth/password': ['currentPassword', 'newPassword'], '/auth/forgot-password': ['email'], '/auth/reset-password': ['token', 'password'],
+  '/student/password': ['currentPassword', 'newPassword'],
   '/student/applications/{id}/offer': ['response'], '/placement/drives/{id}/transition': ['status'],
-  '/recruitment/applications/{id}/status': ['status'], '/recruitment/applications/{id}/recommendation': ['decision', 'note'],
-  '/recruitment/applications/{id}/interviews': ['round', 'startsAt', 'location'],
+  '/recruitment/applications/{id}/status': ['status'],
+  '/recruitment/applications/{id}/interviews': ['round', 'startsAt', 'location', 'instructions'],
   '/recruitment/applications/{id}/interviews/{interviewId}/feedback': ['feedback'],
 };
 const noBody = new Set(['/auth/refresh', '/auth/logout', '/notifications/read-all', '/notifications/{id}/read',
-  '/student/applications/{id}/withdraw', '/recruitment/drives/{id}/apply', '/recruitment/applications/{id}/approve-result']);
+  '/student/applications/{id}/withdraw', '/recruitment/drives/{id}/apply', '/recruitment/applications/{id}/publish-offer']);
 const envelope = { $ref: '#/components/schemas/Success' };
 const error = { $ref: '#/components/schemas/Error' };
 const content = (format, schema) => ({ [format]: { schema } });

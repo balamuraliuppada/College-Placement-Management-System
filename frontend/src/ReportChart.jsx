@@ -4,7 +4,7 @@ import { ArcElement, BarElement, CategoryScale, Chart, LineElement, LinearScale,
 
 Chart.register(ArcElement, BarElement, CategoryScale, LinearScale, LineElement, PointElement, Tooltip);
 const charts = { bar: Bar, doughnut: Doughnut, line: Line };
-const colors = ['#6366f1', '#0d9488', '#ca8a04', '#db2777', '#0284c7', '#7c3aed'];
+const colors = ['#2474e8', '#0d9488', '#a7bad5', '#b45c97', '#007b9f', '#7648ae'];
 
 export function ReportChart({ values, label, type = 'bar', integer = true }) {
   const entries = Object.entries(values);

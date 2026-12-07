@@ -29,12 +29,11 @@ test('invalid login displays the API message', async () => {
   expect(fetch.mock.calls.at(-1)[0]).toBe('/api/v1/auth/login');
 });
 
-test('registration opens a shareable form and theme persists', async () => {
+test('student sign-in has no public registration and theme persists', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({}, 401)));
   renderPage('/login/student');
-  fireEvent.click(await screen.findByRole('link', { name: 'Register as a student' }));
-  expect(await screen.findByRole('heading', { name: 'Student registration' })).toBeTruthy();
-  expect(screen.getByLabelText('Full name')).toBeTruthy();
+  await screen.findByRole('heading', { name: 'Student sign in' });
+  expect(screen.queryByRole('link', { name: /register/i })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Dark mode' }));
   await waitFor(() => expect(localStorage.getItem('placement-theme')).toBe('dark'));
 });
@@ -42,7 +41,7 @@ test('registration opens a shareable form and theme persists', async () => {
 test('student opportunity buttons reflect backend eligibility and submit only the eligible drive', async () => {
   const session = { user: { _id: 'student', role: 'STUDENT', name: 'Example Student' }, accessToken: 'test-access' };
   const overview = { complete: 75, verification: 'VERIFIED', eligible: 1, groups: [], unread: 0,
-    accepted: false, upcoming: [], upcomingDrives: [], announcements: [] };
+    accepted: false, upcoming: [], upcomingDrives: [], announcements: [], offers: 0, recentApplications: [] };
   const drive = {
     company: { name: 'Example Company' }, location: 'Pune', employmentType: 'FULL_TIME', salaryLpa: 8,
     deadline: '2030-01-01T00:00:00Z', description: 'Example description',
@@ -80,9 +79,9 @@ test('unknown URLs show a page-not-found screen with a working home link', async
 test('the homepage opens dedicated role selection even when statistics are unavailable', async () => {
   vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response('Proxy unavailable', { status: 502 })));
   renderPage('/');
-  expect(await screen.findByRole('heading', { name: 'College Placement Cell' })).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: 'Your placement journey starts here' })).toBeTruthy();
   expect((await screen.findByRole('alert')).textContent).toContain('Placement information could not be loaded');
-  fireEvent.click(screen.getAllByRole('link', { name: 'Portal Login' })[0]);
+  fireEvent.click(screen.getByRole('link', { name: 'Login' }));
   expect(await screen.findByRole('heading', { name: 'Choose your portal' })).toBeTruthy();
   fireEvent.click(screen.getByRole('link', { name: /Placement Officer/ }));
   expect(await screen.findByRole('heading', { name: 'Placement Officer sign in' })).toBeTruthy();

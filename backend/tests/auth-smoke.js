@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
@@ -22,7 +23,14 @@ const auth = async response => {
   assert.equal(data.refreshToken, undefined);
   return { cookie: cookie.split(';')[0], accessToken: data.accessToken };
 };
-assert.equal((await post('student/register', { name: 'Auth Test Student', email, password })).status, 201);
+assert.equal((await post('student/register', { name: 'Auth Test Student', email, password })).status, 401);
+const adminEmail = 'auth-admin-' + randomUUID() + '@example.test';
+execFileSync(process.execPath, ['src/scripts/bootstrap-admin.js'], {
+  env: { ...process.env, BOOTSTRAP_ADMIN_EMAIL: adminEmail, BOOTSTRAP_ADMIN_PASSWORD: password },
+});
+const creator = await auth(await post('auth/login', { email: adminEmail, password }, csrf));
+assert.equal((await post('admin/users', { name: 'Auth Test Student', email, password, role: 'STUDENT' },
+  bearer(creator.accessToken))).status, 201);
 const mismatch = await post('auth/login', { email, password, portalRole: 'ADMIN' }, csrf);
 assert.equal(mismatch.status, 403);
 assert.equal(mismatch.headers.get('set-cookie'), null);

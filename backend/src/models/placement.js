@@ -12,10 +12,11 @@ export const Company = model('Company', new Schema({
   logo: { type: String, select: false },
   contactEmail: { type: String, required: true },
   recruiter: reference('User', false),
+  demo: { type: Boolean, select: false },
   archived: { type: Boolean, default: false },
 }, { timestamps: true }));
 
-export const driveStates = ['DRAFT', 'SUBMITTED', 'APPROVED', 'PUBLISHED', 'CLOSED', 'CANCELLED'];
+export const driveStates = ['DRAFT', 'SUBMITTED', 'APPROVED', 'PUBLISHED', 'CLOSED', 'COMPLETED', 'CANCELLED'];
 
 const drive = new Schema({
   company: reference('Company'),

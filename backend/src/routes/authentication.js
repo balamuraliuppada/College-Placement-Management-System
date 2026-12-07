@@ -5,6 +5,7 @@ import jwt from 'jsonwebtoken';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { roles, User } from '../models/administration.js';
+import { Student } from '../models/students.js';
 import { RefreshSession } from '../models/refresh-session.js';
 import { sendPasswordReset } from '../services/reset-mail.js';
 
@@ -18,6 +19,12 @@ const digest = token => createHash('sha256').update(token).digest('hex');
 const tokenFormat = /^[A-Za-z0-9_-]{43}$/;
 const email = z.string().trim().email().max(254).toLowerCase();
 const password = z.string().min(10).refine(value => Buffer.byteLength(value) <= 72, 'Password must fit within 72 UTF-8 bytes');
+const localDemoAccounts = new Set([
+  'admin@cpms.in',
+  'officer@cpms.in',
+  'officer2@cpms.in',
+]);
+const localDemoLoginEnabled = process.env.NODE_ENV === 'development' && process.env.CPMS_LOCAL_DEMO_LOGIN === '1';
 const publicUser = ({ _id, name, email, role, active }) => ({ _id, name, email, role, active });
 
 function readCookie(req) {
@@ -61,10 +68,31 @@ export function authenticationRoutes({ secret, send, fail, parse }) {
   }
 
   router.post('/login', checkOrigin, limit(20), async (req, res) => {
-    const input = parse(z.object({ email, password, portalRole: z.enum(roles).optional() }), req.body);
-    const user = await User.findOne({ email: input.email }).select('+passwordHash');
+    const rollNumber = z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{2,32}$/, 'Enter a valid roll number');
+    const loginInput = z.object({
+      email: z.union([email, rollNumber]).optional(),
+      rollNumber: rollNumber.optional(),
+      password: z.string(),
+      portalRole: z.enum(roles).optional(),
+    })
+      .superRefine((input, context) => {
+        if (Boolean(input.email) === Boolean(input.rollNumber)) {
+          context.addIssue({ code: 'custom', message: 'Enter either your email or your roll number' });
+        }
+        const isLocalDemoAccount = localDemoLoginEnabled && localDemoAccounts.has(input.email);
+        if (isLocalDemoAccount && Buffer.byteLength(input.password) >= 1 && Buffer.byteLength(input.password) <= 72) return;
+        const validation = password.safeParse(input.password);
+        if (!validation.success) {
+          context.addIssue({ code: 'custom', path: ['password'], message: validation.error.issues[0].message });
+        }
+      });
+    const input = parse(loginInput, req.body);
+    const studentRoll = input.rollNumber ?? (input.email?.includes('@') ? null : input.email);
+    const profile = studentRoll ? await Student.findOne({ rollNumber: studentRoll }).select('user').lean() : null;
+    const user = profile ? await User.findOne({ _id: profile.user, role: 'STUDENT' }).select('+passwordHash')
+      : input.email?.includes('@') ? await User.findOne({ email: input.email }).select('+passwordHash') : null;
     const valid = await bcrypt.compare(input.password, user?.passwordHash ?? fallbackHash);
-    if (!valid || !user?.active) fail(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
+    if (!valid || !user?.active || !roles.includes(user.role)) fail(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
     if (input.portalRole && input.portalRole !== user.role) {
       fail(403, 'PORTAL_ROLE_MISMATCH', 'This account belongs to a different portal.');
     }
@@ -81,7 +109,7 @@ export function authenticationRoutes({ secret, send, fail, parse }) {
     const filter = prior && { digest: digest(prior), expiresAt: { $gt: new Date() } };
     const session = filter && await RefreshSession.findOne(filter);
     const user = session && await User.findById(session.user);
-    if (!user?.active || user.tokenVersion !== session.version) fail(401, 'UNAUTHENTICATED', 'Sign in to continue');
+    if (!user?.active || !roles.includes(user.role) || user.tokenVersion !== session.version) fail(401, 'UNAUTHENTICATED', 'Sign in to continue');
     const nextToken = opaque();
     const rotated = await RefreshSession.findOneAndUpdate({ _id: session._id, ...filter },
       { $set: { digest: digest(nextToken) } }, { new: true });
@@ -99,7 +127,7 @@ export function authenticationRoutes({ secret, send, fail, parse }) {
   router.post('/forgot-password', checkOrigin, limit(8), async (req, res) => {
     const input = parse(z.strictObject({ email }), req.body);
     const token = opaque();
-    const user = await User.findOneAndUpdate({ email: input.email, active: true }, {
+    const user = await User.findOneAndUpdate({ email: input.email, active: true, role: { $in: roles } }, {
       $set: { passwordResetDigest: digest(token), passwordResetExpiresAt: new Date(Date.now() + 20 * 60 * 1000) },
     });
     send(res, {});
@@ -113,7 +141,7 @@ export function authenticationRoutes({ secret, send, fail, parse }) {
   router.post('/reset-password', checkOrigin, limit(15), async (req, res) => {
     const input = parse(z.strictObject({ token: z.string().regex(tokenFormat), password }), req.body);
     const user = await User.findOneAndUpdate({
-      active: true, passwordResetDigest: digest(input.token), passwordResetExpiresAt: { $gt: new Date() },
+      active: true, role: { $in: roles }, passwordResetDigest: digest(input.token), passwordResetExpiresAt: { $gt: new Date() },
     }, { $set: { passwordHash: await bcrypt.hash(input.password, 12) }, $inc: { tokenVersion: 1 },
       $unset: { passwordResetDigest: 1, passwordResetExpiresAt: 1 } });
     if (!user) fail(400, 'INVALID_RESET_TOKEN', 'This reset link is invalid or expired');
@@ -134,12 +162,34 @@ export function authenticationRoutes({ secret, send, fail, parse }) {
       User.findById(claims.sub),
       claims.sid && RefreshSession.exists({ _id: claims.sid, user: claims.sub, expiresAt: { $gt: new Date() } }),
     ]);
-    if (!user?.active || (claims.version ?? 0) !== user.tokenVersion || (claims.sid && !session)) {
+    if (!user?.active || !roles.includes(user.role) || (claims.version ?? 0) !== user.tokenVersion || (claims.sid && !session)) {
       fail(401, 'UNAUTHENTICATED', 'Sign in to continue');
     }
     req.user = user;
     next();
   }
+
+  router.patch('/account', checkOrigin, authenticate, async (req, res) => {
+    const { name } = parse(z.strictObject({ name: z.string().trim().min(2).max(120) }), req.body);
+    const user = await User.findByIdAndUpdate(req.user._id, { $set: { name } }, { new: true, runValidators: true });
+    if (!user) fail(401, 'UNAUTHENTICATED', 'Sign in to continue');
+    send(res, publicUser(user));
+  });
+
+  router.post('/password', checkOrigin, authenticate, limit(8), async (req, res) => {
+    const input = parse(z.strictObject({ currentPassword: password, newPassword: password }), req.body);
+    const account = await User.findById(req.user._id).select('+passwordHash');
+    if (!account || !await bcrypt.compare(input.currentPassword, account.passwordHash)) {
+      fail(403, 'INVALID_PASSWORD', 'Current password is incorrect');
+    }
+    const result = await User.updateOne({ _id: account._id, passwordHash: account.passwordHash },
+      { $set: { passwordHash: await bcrypt.hash(input.newPassword, 12) }, $inc: { tokenVersion: 1 },
+        $unset: { passwordResetDigest: 1, passwordResetExpiresAt: 1 } });
+    if (!result.modifiedCount) fail(409, 'PASSWORD_CHANGED', 'Sign in again before changing the password');
+    await RefreshSession.deleteMany({ user: account._id });
+    res.clearCookie(cookieName, cookie);
+    send(res, {});
+  });
 
   router.get('/me', authenticate, (req, res) => send(res, publicUser(req.user)));
   return { router, authenticate };
