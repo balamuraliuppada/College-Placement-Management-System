@@ -1,3 +1,5 @@
+import { publicRoutes } from './routes/public.js';
+import { openApi } from './openapi.js';
 import { randomBytes } from 'node:crypto';
 import { administrationRoutes } from './routes/administration.js';
 import express from 'express';
@@ -7,9 +9,12 @@ import morgan from 'morgan';
 
 export const app = express();
 app.disable('x-powered-by');
+if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
 app.use(helmet());
 app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 app.use(express.json({ limit: '128kb' }));
+
+app.get('/api/openapi.json', (_req, res) => res.json(openApi));
 
 app.get('/api/health', (_req, res) => {
   res.json({ success: true, message: 'API is running', data: {} });
@@ -26,13 +31,15 @@ app.get('/api/ready', async (_req, res) => {
 });
 
 const jwtSecret = process.env.JWT_SECRET ?? (process.env.NODE_ENV === 'production' ? undefined : randomBytes(32).toString('hex'));
+app.use('/api/v1/public', publicRoutes);
 app.use('/api/v1', administrationRoutes(jwtSecret));
 
 app.use((_req, res) => {
   res.status(404).json({ success: false, message: 'Route not found', code: 'NOT_FOUND' });
 });
 
-app.use((error, _req, res, _next) => {
+app.use((error, _req, res, next) => {
+  if (res.headersSent) return next(error);
   if (error.code === 11000) {
     return res.status(409).json({ success: false, code: 'DUPLICATE_RECORD', message: 'A record with those values already exists' });
   }

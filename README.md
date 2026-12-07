@@ -27,7 +27,7 @@ Stop with `docker compose down`. The named database and resume volumes persist. 
 
 ## Production configuration
 
-Set unique MongoDB passwords and a JWT_SECRET of at least 32 bytes through the deployment environment. Use a separate Compose project name to isolate the production volumes. The frontend binds to loopback for a local reverse proxy.
+Set unique MongoDB passwords, a JWT_SECRET of at least 32 bytes, and PUBLIC_APP_ORIGIN to the HTTPS origin of your deployment. Use a separate Compose project name to isolate the production volumes. The frontend binds to loopback for a local reverse proxy.
 
 ```sh
 docker compose -p placement-prod -f docker-compose.prod.yml up -d --build
@@ -45,13 +45,13 @@ Supply `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` in the host proces
 docker compose exec -e BOOTSTRAP_ADMIN_EMAIL -e BOOTSTRAP_ADMIN_PASSWORD backend node src/scripts/bootstrap-admin.js
 ```
 
-Production also requires `JWT_SECRET` of at least 32 bytes, supplied via the deployment environment. Development generates an ephemeral signing key when a key is absent. Development bearer tokens expire after 15 minutes, and a backend restart invalidates them.
+Production also requires `JWT_SECRET` of at least 32 bytes, supplied via the deployment environment. Development generates an ephemeral signing key when a key is absent. Access tokens expire after 15 minutes. A persistent refresh session restores browser access after reload or backend restart.
 
 Run the API smoke test against a separate Docker project and MongoDB volume.
 
 ```sh
 docker compose -p placement-admin-test -f docker-compose.yml -f docker-compose.test.yml up -d --build --wait backend
-docker compose -p placement-admin-test -f docker-compose.yml -f docker-compose.test.yml exec -T backend node tests/admin-smoke.js
+docker compose -p placement-admin-test -f docker-compose.yml -f docker-compose.test.yml exec -T backend npm test
 docker compose -p placement-admin-test -f docker-compose.yml -f docker-compose.test.yml stop
 ```
 
@@ -93,3 +93,62 @@ Create a Recruiter account from the administrator portal. A placement officer as
 Create and submit a drive draft from **Placement drives**. The placement officer approves and publishes it. In **Applicants**, search by name or roll number, filter by status, and use **View applicants** on a drive to scope the list to that opening. Review candidate profiles and download resumes from the corresponding application. Shortlist or reject at screening, schedule configured interview rounds, and record feedback after an interview starts.
 
 Submit a final recommendation for a shortlisted candidate. The placement officer must approve it before a student sees a final result or an offer. Export approved selected candidates from the Applicants view, with the current drive filter applied when one is selected.
+
+## Docker recovery on Windows
+
+During the Phase 5 checkpoint, Docker Desktop stalled starting its WSL 2 engine and the frontend recorded an I/O error on its Windows bind mount. MongoDB also exceeded its probe deadline under load. Check `docker info` before diagnosing Compose. Once the Docker engine responds, recreate the application containers without discarding named volumes.
+
+```sh
+docker compose up -d --build --force-recreate --wait backend frontend
+docker compose ps
+```
+
+If the Windows share still reports an I/O error, run the image-backed development configuration. Source changes require a rebuild while using this override.
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.image-dev.yml up -d --build --wait
+```
+
+## Synthetic fixtures
+
+Set `DEMO_SEED_PASSWORD` in your shell to a development-only password of at least 14 characters and run:
+
+```sh
+docker compose exec -e DEMO_SEED_PASSWORD backend npm run seed
+```
+
+The development seed creates 100 students, 15 fictional companies, 20 drives, 120 applications, and related interviews, announcements, notifications and results. Sign in using `admin@placement-demo.example.test`, `officer@placement-demo.example.test`, `student@placement-demo.example.test`, or `recruiter@placement-demo.example.test` and the supplied password. The seed retains existing credentials and data when rerun. Development fixtures keep the dates from their first seed run and are visibly synthetic. Public placement information is at http://localhost:5173/home.
+
+## Sessions and password recovery
+
+The browser stores the refresh session in an HttpOnly SameSite cookie, marked Secure in production. The server stores only its digest, rotates it on refresh, and revokes the session on logout. Password changes invalidate existing sessions. Requests that use the refresh cookie require the portal request header and an allowed browser origin.
+
+Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, and `RESET_FROM` to deliver reset links through SMTP. Production requires HTTPS and never writes reset messages to a local outbox. In development without SMTP, reset links go to private JSON files in `/tmp/placement-reset-outbox` within the backend container. Read those files only for local test accounts. Reset links expire in 20 minutes and work once.
+
+## Tooling decisions
+
+- React Router handles shareable public and role entry points. The portals use standard React controls and Bootstrap's theme support. Chart.js and React Chart.js 2 render report charts alongside accessible tables.
+- Native Fetch and FormData cover the Axios use cases for same-origin JSON and uploads. Bootstrap controls, text labels and accessible status regions cover the React Icons and React Toastify use cases.
+- Backend regression tests use Node assertions and real HTTP against isolated MongoDB in place of Jest and Supertest. This exercises Docker networking, cookies, uploads and the real database directly. Vitest and React Testing Library cover selected browser components, and Playwright covers browser workflows.
+- Run `npm run lint` in either application container. The OpenAPI 3 document is available at `/api/openapi.json`. Endpoint-level constraints are enforced by Zod.
+
+The production Compose file serves Nginx on loopback. Place an HTTPS reverse proxy in front of it for browser sessions using Secure cookies.
+
+### Browser and component tests
+
+Run frontend component tests and linting with:
+
+```sh
+docker compose exec frontend npm test
+docker compose exec frontend npm run lint
+docker compose exec backend npm run lint
+```
+
+Use the following Compose file combination for an isolated browser run. Supply a development-only `DEMO_SEED_PASSWORD` in the shell before starting. Reusing a project also reuses its original seeded credentials.
+
+```sh
+docker compose -p placement-browser-test -f docker-compose.yml -f docker-compose.test.yml -f docker-compose.image-dev.yml -f docker-compose.browser.yml --profile browser up -d --build --wait backend frontend
+docker compose -p placement-browser-test -f docker-compose.yml -f docker-compose.test.yml -f docker-compose.image-dev.yml -f docker-compose.browser.yml --profile browser exec -T -e DEMO_SEED_PASSWORD backend npm run seed
+docker compose -p placement-browser-test -f docker-compose.yml -f docker-compose.test.yml -f docker-compose.image-dev.yml -f docker-compose.browser.yml --profile browser run --rm --build browser
+docker compose -p placement-browser-test -f docker-compose.yml -f docker-compose.test.yml -f docker-compose.image-dev.yml -f docker-compose.browser.yml --profile browser stop
+```

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { AcademicBatch, AuditLog, Department, User } from '../models/administration.js';
+import { Notification } from '../models/notification.js';
 import { Company, PlacementDrive, driveStates } from '../models/placement.js';
 
 const id = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid record ID').toLowerCase();
@@ -173,6 +174,19 @@ export function placementRoutes({ authenticate, send, fail, parse }) {
       { _id: drive._id, status: drive.status, updatedAt: drive.updatedAt },
       { $set: { status } }, { new: true, runValidators: true });
     if (!updated) fail(409, 'DRIVE_CHANGED', 'Reload the drive before changing its status');
+    if (status === 'PUBLISHED') {
+      const recipients = await User.distinct('_id', { role: 'STUDENT', active: true });
+      for (let offset = 0; offset < recipients.length; offset += 500) {
+        await Notification.insertMany(recipients.slice(offset, offset + 500).map(recipient => ({
+          recipient, title: 'New placement drive', body: updated.title,
+        })));
+      }
+    } else if (['APPROVED', 'CANCELLED'].includes(status)) {
+      const company = await Company.findById(updated.company).select('recruiter');
+      if (company?.recruiter) await Notification.create({
+        recipient: company.recruiter, title: 'Placement drive ' + status.toLowerCase(), body: updated.title,
+      });
+    }
     await audit(req, 'Placement drive ' + status.toLowerCase(), updated._id);
     send(res, updated);
   });

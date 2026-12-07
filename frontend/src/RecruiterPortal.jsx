@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Editor, date, driveFields, field } from './PlacementEditor.jsx';
 
 const sections = { dashboard: 'Overview', companies: 'Company profiles', drives: 'Placement drives',
-  applications: 'Applicants', interviews: 'Interview calendar', announcements: 'Announcements' };
+  applications: 'Applicants', interviews: 'Interview calendar', announcements: 'Announcements', notifications: 'Notifications' };
 const applicationStatuses = ['APPLIED', 'SHORTLISTED', 'SELECTED', 'REJECTED', 'WITHDRAWN'];
 const driveStatuses = ['DRAFT', 'SUBMITTED', 'APPROVED', 'PUBLISHED', 'CLOSED', 'CANCELLED'];
 const title = value => value?.toLowerCase().replaceAll('_', ' ').replace(/^./, first => first.toUpperCase());
@@ -31,7 +31,7 @@ export function RecruiterPortal({ session, request, signOut }) {
   const [busy, setBusy] = useState(false);
   const [revision, refresh] = useState(0);
   const token = session.accessToken;
-  const path = section === 'drives' ? 'placement/drives' : ['applications', 'interviews'].includes(section)
+  const path = section === 'notifications' ? 'notifications' : section === 'drives' ? 'placement/drives' : ['applications', 'interviews'].includes(section)
     ? 'recruitment/' + section : 'recruiter/' + section;
 
   useEffect(() => {
@@ -257,6 +257,16 @@ export function RecruiterPortal({ session, request, signOut }) {
         {section === 'announcements' && data && <>
           {!displayRecords.length && <p>No announcements yet.</p>}
           {displayRecords.map(record => <article className="panel" key={record._id}><h2>{record.title}</h2><p className="student-pre">{record.body}</p><small>{when(record.createdAt)}</small></article>)}
+        </>}
+        {section === 'notifications' && data && <>
+          <div className="section-heading"><p>{data.unread} unread</p><button className="btn btn-outline-primary"
+            disabled={busy || !data.unread} onClick={() => perform(() => request('notifications/read-all', token, 'PATCH'))}>Mark all as read</button></div>
+          {!displayRecords.length && <p>No notifications yet.</p>}
+          {displayRecords.map(record => <article className="panel" key={record._id}>
+            <h2>{record.title}</h2><p>{record.body}</p><small>{when(record.createdAt)}</small>
+            {!record.read && <button className="btn btn-link btn-sm" disabled={busy} onClick={() =>
+              perform(() => request('notifications/' + record._id + '/read', token, 'PATCH'))}>Mark as read</button>}
+          </article>)}
         </>}
         {data?.limit && <div className="pagination-controls">
           <button className="btn btn-outline-secondary btn-sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>

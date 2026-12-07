@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { AcademicBatch, AuditLog, Department, User } from '../models/administration.js';
 import { Notification } from '../models/notification.js';
-import { Application } from '../models/recruitment.js';
+import { Application, Interview } from '../models/recruitment.js';
 import { Company, PlacementDrive } from '../models/placement.js';
 import { Announcement, Student } from '../models/students.js';
 import { academicEligibility } from '../services/eligibility.js';
@@ -241,17 +241,62 @@ export function officerRoutes({ authenticate, send, fail, parse }) {
     return records.map(record => ({
       id: record._id, student: record.student?.user?.name, studentId: record.student?._id, rollNumber: record.student?.rollNumber,
       department: record.student?.department?.name, batch: record.student?.batch ? record.student.batch.admissionYear + '–' + record.student.batch.graduationYear : null,
-      company: record.drive?.company?.name, drive: record.drive?.title, salaryLpa: record.drive?.salaryLpa,
+      company: record.drive?.company?.name, drive: record.drive?.title, driveId: record.drive?._id, salaryLpa: record.drive?.salaryLpa,
       status: record.status, updatedAt: record.updatedAt,
     }));
   }
   router.get('/reports/applications', async (req, res) => {
-    const records = await reportRows(parse(reportFilters, req.query));
+    const query = parse(reportFilters, req.query);
+    const records = await reportRows(query);
     const counts = { APPLIED: 0, SHORTLISTED: 0, SELECTED: 0, REJECTED: 0, WITHDRAWN: 0 };
     for (const record of records) counts[record.status] += 1;
     const selectedStudents = new Set(records.filter(record => record.status === 'SELECTED' && record.studentId)
       .map(record => String(record.studentId))).size;
-    send(res, { records: records.slice(0, 100), total: records.length, counts, selectedStudents });
+    const populationFilter = { verification: 'VERIFIED',
+      user: { $in: await User.distinct('_id', { role: 'STUDENT', active: true }) } };
+    if (query.department) populationFilter.department = query.department;
+    if (query.batch) populationFilter.batch = query.batch;
+    const population = await studentRecords(populationFilter).limit(10001);
+    if (population.length > 10000) fail(413, 'REPORT_TOO_LARGE', 'Choose a department or batch before viewing the report');
+    const selected = records.filter(record => record.status === 'SELECTED');
+    const selectedIds = new Set(selected.map(record => String(record.studentId)));
+    const placed = population.filter(record => selectedIds.has(String(record._id))).length;
+    const populationBy = field => {
+      const groups = Map.groupBy(population, record => String(record[field]?._id ?? 'Unknown'));
+      return [...groups.values()].map(group => {
+        const value = group[0][field];
+        return { name: field === 'department' ? value?.name : value && value.admissionYear + '–' + value.graduationYear,
+          eligible: group.length, placed: group.filter(record => selectedIds.has(String(record._id))).length };
+      });
+    };
+    const recruitmentBy = (field, name) => [...Map.groupBy(records, record => record[field]).values()].map(group => ({
+      name: group[0][name] ?? 'Unknown', applications: group.length,
+      selected: group.filter(record => record.status === 'SELECTED').length,
+    }));
+    const salary = { 'Under 6 LPA': 0, '6 to under 10 LPA': 0, '10 to under 15 LPA': 0, '15 LPA and above': 0 };
+    for (const record of selected) {
+      const amount = record.salaryLpa;
+      if (!Number.isFinite(amount)) continue;
+      const band = amount < 6 ? 'Under 6 LPA' : amount < 10 ? '6 to under 10 LPA' : amount < 15 ? '10 to under 15 LPA' : '15 LPA and above';
+      salary[band] += 1;
+    }
+    const rounds = await Interview.aggregate([
+      { $match: { application: { $in: records.map(record => record.id) } } },
+      { $group: { _id: '$round', scheduled: { $sum: 1 },
+        completed: { $sum: { $cond: [{ $ifNull: ['$completedAt', false] }, 1, 0] } } } },
+      { $sort: { _id: 1 } },
+    ]);
+    const roster = population.map(record => ({
+      name: record.user?.name, rollNumber: record.rollNumber, department: record.department?.name,
+      placed: selectedIds.has(String(record._id)),
+    }));
+    send(res, { records: records.slice(0, 100), total: records.length, counts, selectedStudents,
+      placement: { eligible: population.length, placed, unplaced: population.length - placed,
+        percentage: population.length ? 100 * placed / population.length : null },
+      departments: populationBy('department'), batches: populationBy('batch'),
+      companies: recruitmentBy('company', 'company'), drives: recruitmentBy('driveId', 'drive'),
+      salary, rounds, roster,
+    });
   });
   router.get('/reports/applications.csv', async (req, res) => {
     const records = await reportRows(parse(reportFilters, req.query));
@@ -266,6 +311,13 @@ export function officerRoutes({ authenticate, send, fail, parse }) {
   });
   router.post('/announcements', async (req, res) => {
     const record = await Announcement.create({ ...parse(announcement, req.body), author: req.user._id });
+    const recipients = await User.distinct('_id', { active: true,
+      role: record.audience === 'ALL' ? { $in: ['STUDENT', 'RECRUITER', 'PLACEMENT_OFFICER'] } : record.audience });
+    for (let offset = 0; offset < recipients.length; offset += 500) {
+      await Notification.insertMany(recipients.slice(offset, offset + 500).map(recipient => ({
+        recipient, title: record.title, body: record.body,
+      })));
+    }
     await audit(req, 'Created announcement', record._id);
     send(res, record, 201);
   });

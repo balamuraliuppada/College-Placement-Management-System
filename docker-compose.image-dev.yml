@@ -1,0 +1,6 @@
+﻿services:
+  backend:
+    volumes: !override
+      - resumes:/data/resumes
+  frontend:
+    volumes: !reset []

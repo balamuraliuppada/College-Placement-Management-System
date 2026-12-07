@@ -1,0 +1,7 @@
+﻿FROM mcr.microsoft.com/playwright:v1.65.2-noble
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci
+COPY playwright.config.js ./
+COPY tests/browser ./tests/browser
+CMD ["npm","run","test:e2e"]

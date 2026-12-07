@@ -53,6 +53,7 @@ export function studentRoutes({ authenticate, send, fail, parse }) {
     const data = parse(z.strictObject({ name, email, password }), req.body);
     const record = await User.create({ name: data.name, email: data.email, role: 'STUDENT',
       passwordHash: await bcrypt.hash(data.password, 12) });
+    await Notification.create({ recipient: record._id, title: 'Welcome to the placement portal', body: 'Complete your academic profile to get started.' });
     send(res, { name: record.name, email: record.email, role: record.role }, 201);
   });
   router.use(authenticate, (req, _res, next) => {
@@ -72,7 +73,8 @@ export function studentRoutes({ authenticate, send, fail, parse }) {
     const account = await User.findById(req.user._id).select('+passwordHash');
     if (!await bcrypt.compare(input.currentPassword, account.passwordHash)) fail(400, 'INCORRECT_PASSWORD', 'Current password is incorrect');
     const result = await User.updateOne({ _id: account._id, passwordHash: account.passwordHash },
-      { $set: { passwordHash: await bcrypt.hash(input.newPassword, 12) }, $inc: { tokenVersion: 1 } });
+      { $set: { passwordHash: await bcrypt.hash(input.newPassword, 12) }, $inc: { tokenVersion: 1 },
+        $unset: { passwordResetDigest: 1, passwordResetExpiresAt: 1 } });
     if (!result.modifiedCount) fail(409, 'PASSWORD_CHANGED', 'Sign in again before changing your password');
     send(res, {});
   });

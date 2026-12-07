@@ -44,3 +44,26 @@ aside button:hover, aside .selected { background: #243657; color: white; }
 .student-timeline { border-left: 2px solid #93c5fd; padding-left: 1.75rem; }
 .student-timeline li { padding: .25rem 0; }
 .student-timeline span { color: #475569; margin-left: .35rem; }
+
+.theme-control { position: fixed; z-index: 5; right: 1rem; bottom: 1rem; background: var(--bs-body-bg); }
+[data-bs-theme="dark"] body { background: #101827; color: #e2e8f0; }
+[data-bs-theme="dark"] .panel, [data-bs-theme="dark"] .workspace header { background: #172235; border-color: #344054; }
+[data-bs-theme="dark"] .metric span, [data-bs-theme="dark"] .student-timeline span { color: #b6c4d8; }
+[data-bs-theme="dark"] .eyebrow { color: #9cc2fd; }
+[data-bs-theme="dark"] .officer-row { border-color: #344054; }
+@media print { .theme-control { display: none !important; } }
+@media (max-width: 700px) {
+  .workspace header { flex-wrap: wrap; }
+  .workspace main { padding-bottom: 3.5rem; }
+  .officer-row { flex-wrap: wrap; }
+  .section-heading { flex-wrap: wrap; }
+}
+.report-chart { height: 15rem; }
+
+.public-site { max-width: 72rem; }
+.public-nav { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; padding-block: 1.2rem; }
+.public-nav nav { display: flex; flex-wrap: wrap; gap: .75rem; }
+.public-nav nav a { padding: .35rem; }
+.public-nav nav .active { font-weight: 700; }
+.public-hero { background: #0f172a; color: #f8fafc; padding: clamp(1.5rem, 5vw, 3rem); border-radius: 1rem; margin-bottom: 1rem; }
+.public-hero h1 { font-size: clamp(1.7rem, 5vw, 3rem); }

@@ -89,6 +89,7 @@ console.log('Administration API smoke test passed.');
 
 // Reuse the accounts and academic fixtures created earlier in this isolated test.
 await api('/admin/users/' + officer._id, { method: 'PATCH', token, body: { active: true } });
+await api('/auth/me', { token: officerLogin.accessToken, status: 401 });
 const officerToken = (await api('/auth/login', { method: 'POST', body })).accessToken;
 async function recruiterAccount(prefix) {
   const credentials = { name: 'Campus Recruiter', email: prefix + suffix + '@example.test', password, role: 'RECRUITER' };
@@ -219,6 +220,11 @@ const report = await api('/officer/reports/applications' + reportQuery, { token:
 assert.equal(report.total, 1);
 assert.equal(report.selectedStudents, 1);
 assert.equal(report.counts.SELECTED, 1);
+assert.equal(report.placement.placed, 1);
+assert.equal(report.placement.percentage, 100);
+assert.equal(report.salary['6 to under 10 LPA'], 1);
+assert.ok(report.rounds.some(round => round._id === 'Technical interview' && round.scheduled === 1));
+assert.ok(report.roster.some(record => record.rollNumber === academic.rollNumber.toUpperCase() && record.placed));
 await api('/officer/reports/applications?from=2026-12-30&to=2026-01-01', { token: officerToken, status: 400 });
 const reportCsv = await fetch('http://127.0.0.1:5000/api/v1/officer/reports/applications.csv' + reportQuery,
   { headers: { Authorization: 'Bearer ' + officerToken } });
@@ -294,6 +300,10 @@ assert.equal(declined.offerResponse, 'DECLINED');
 
 await api('/student/applications/' + application._id + '/offer', { method: 'POST', token: studentToken, body: { response: 'DECLINED' }, status: 409 });
 assert.equal((await api('/student/dashboard', { token: studentToken })).accepted, true);
+const updatedAdminDashboard = await api('/admin/dashboard', { token });
+assert.ok(updatedAdminDashboard.acceptedOffers >= 1);
+assert.ok(updatedAdminDashboard.activeCompanies >= 1);
+assert.ok(updatedAdminDashboard.placementGroups.some(group => group.selected >= 1));
 await api('/student/account', { method: 'PATCH', token: registeredToken, body: { name: 'Updated Student' } });
 const changedPassword = 'Student-Replacement-Password-52';
 await api('/student/password', { method: 'POST', token: registeredToken, body: { currentPassword: password, newPassword: changedPassword } });

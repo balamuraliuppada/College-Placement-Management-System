@@ -1,0 +1,25 @@
+﻿services:
+  backend:
+    environment:
+      PUBLIC_APP_ORIGIN: http://frontend:8080
+  frontend:
+    build:
+      target: production
+    ports: !reset []
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/ready"]
+      interval: 5s
+      timeout: 15s
+  browser:
+    profiles: [browser]
+    shm_size: 256mb
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.browser
+    environment:
+      PLAYWRIGHT_BASE_URL: http://frontend:8080
+      DEMO_SEED_PASSWORD: ${DEMO_SEED_PASSWORD:-}
+    depends_on:
+      frontend:
+        condition: service_healthy
+    networks: [app]

@@ -1,3 +1,5 @@
+import { isPublicSitePath, PublicSite } from './PublicSite.jsx';
+import { BrowserRouter, Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { RecruiterPortal } from './RecruiterPortal.jsx';
 import { StudentPortal } from './StudentPortal.jsx';
 import { OfficerPortal } from './OfficerPortal.jsx';
@@ -18,7 +20,7 @@ const settingsFields = [['collegeName', 'College name'], ['contactEmail', 'Conta
 async function request(path, token, method = 'GET', body) {
   const response = await fetch('/api/v1/' + path, {
     method,
-    headers: { 'Content-Type': 'application/json', ...(token && { Authorization: 'Bearer ' + token }) },
+    headers: { 'Content-Type': 'application/json', 'X-Placement-Request': 'browser', ...(token && { Authorization: 'Bearer ' + token }) },
     body: JSON.stringify(body),
   });
   const result = await response.json();
@@ -129,6 +131,8 @@ function Portal({ session, signOut, updateUser }) {
     ['Registered users', data.groups.reduce((sum, group) => sum + group.count, 0)],
     ['Active accounts', data.groups.reduce((sum, group) => sum + group.active, 0)],
     ['Departments', data.departments], ['Academic batches', data.academicBatches],
+    ['Active companies', data.activeCompanies], ['Open drives', data.activeDrives], ['Students with accepted offers', data.acceptedOffers],
+    ['Verified student selection rate', data.selectionRate === null ? 'Unavailable' : data.selectionRate.toFixed(1) + '%'],
     ...roles.map(role => [label(role) + ' accounts', data.groups.find(group => group._id === role)?.count ?? 0]),
   ] : [];
   return <div className="portal">
@@ -151,6 +155,12 @@ function Portal({ session, signOut, updateUser }) {
         </section>}
         {section === 'dashboard' && data && <>
           <div className="metrics">{cards.map(([title, value]) => <div className="panel metric" key={title}><span>{title}</span><strong>{value}</strong></div>)}</div>
+          <section className="panel"><h2>Student verification</h2>
+            {data.reviewGroups.length ? <ul>{data.reviewGroups.map(group => <li key={group._id}>{label(group._id)} · {group.count}</li>)}</ul> : <p>No profiles to review.</p>}
+          </section>
+          <section className="panel"><h2>Department placements</h2>
+            {data.placementGroups.length ? <ul>{data.placementGroups.map(group => <li key={group.name}>{group.name} · {group.selected} of {group.eligible} selected</li>)}</ul> : <p>No verified student profiles.</p>}
+          </section>
           <section className="panel"><h2>Recent activity</h2><Activity records={data.recentActivity}/></section>
         </>}
         {section === 'audit-logs' && data && <section className="panel"><Activity records={records}/></section>}
@@ -192,35 +202,123 @@ function Portal({ session, signOut, updateUser }) {
   </div>;
 }
 
-function App() {
+const portalPaths = { ADMIN: '/admin', PLACEMENT_OFFICER: '/officer', STUDENT: '/student', RECRUITER: '/recruiter' };
+const publicPaths = ['/', '/register', '/forgot-password'];
+
+function cookieOperation(action) {
+  const execute = () => request('auth/' + action, null, 'POST');
+  return navigator.locks ? navigator.locks.request('placement-session', execute) : execute();
+}
+
+export function App() {
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const register = pathname === '/register';
+  const recovery = pathname === '/forgot-password';
   const [session, setSession] = useState(null);
-  const [register, setRegister] = useState(false);
   const [registered, setRegistered] = useState(false);
-  const signOut = React.useCallback(() => setSession(null), []);
-  if (session?.user.role === 'PLACEMENT_OFFICER') return <OfficerPortal session={session} request={request} signOut={signOut}/>;
-  if (session?.user.role === 'STUDENT') return <StudentPortal session={session} request={request} signOut={signOut} updateUser={user => setSession({ ...session, user })}/>;
-  if (session?.user.role === 'RECRUITER') return <RecruiterPortal session={session} request={request} signOut={signOut}/>;
-  if (session) return <Portal session={session} signOut={signOut} updateUser={user => setSession({ ...session, user })}/>;
-  return <main className="signin">
+  const [theme, setTheme] = useState(() => localStorage.getItem('placement-theme') === 'dark' ? 'dark' : 'light');
+  const [recoveryMessage, setRecoveryMessage] = useState('');
+  const [resetToken, setResetToken] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('reset'));
+  const [restoring, setRestoring] = useState(!resetToken);
+  const signOut = React.useCallback(() => {
+    setSession(null);
+    void cookieOperation('logout').catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (resetToken) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      return;
+    }
+    let live = true;
+    cookieOperation('refresh').then(value => {
+      if (live) setSession(value);
+    }).catch(() => {}).finally(() => {
+      if (live) setRestoring(false);
+    });
+    return () => { live = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!session) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      cookieOperation('refresh').then(value => {
+        if (live) setSession(value);
+      }).catch(err => {
+        if (live && err.status === 401) setSession(null);
+      });
+    }, 13 * 60 * 1000);
+    return () => { live = false; clearTimeout(timer); };
+  }, [session?.accessToken]);
+
+  useEffect(() => {
+    document.documentElement.dataset.bsTheme = theme;
+    localStorage.setItem('placement-theme', theme);
+  }, [theme]);
+
+  const themeControl = <button className="btn btn-sm btn-outline-secondary theme-control"
+    onClick={() => setTheme(value => value === 'dark' ? 'light' : 'dark')} aria-pressed={theme === 'dark'}>Dark mode</button>;
+  function wrap(portal) {
+    return <>{themeControl}{portal}</>;
+  }
+
+  if (restoring) return <main className="signin"><p role="status">Restoring your session…</p></main>;
+  if (isPublicSitePath(pathname)) return <PublicSite path={pathname} themeControl={themeControl} request={request}/>;
+  const currentPortal = session && portalPaths[session.user.role];
+  const privateRoute = Object.values(portalPaths).includes(pathname);
+  const denied = pathname === '/403' || (currentPortal && privateRoute && currentPortal !== pathname);
+  const missing = !resetToken && !privateRoute && !publicPaths.includes(pathname);
+  if (denied || missing) return <main className="signin">
+    {themeControl}
     <section className="panel">
-      <p className="eyebrow">Placement Cell</p>
-      <h1>{register ? 'Student registration' : 'Placement portal sign-in'}</h1>
+      <h1>{denied ? 'Access denied' : 'Page not found'}</h1>
+      <p>{denied ? 'Your current account cannot open this portal.' : 'The requested page could not be found.'}</p>
+      <Link className="btn btn-primary" to={currentPortal || '/home'}>{currentPortal ? 'Go to your portal' : 'Go to placement home'}</Link>
+    </section>
+  </main>;
+  if (currentPortal && pathname !== currentPortal) return <Navigate replace to={currentPortal}/>;
+  if (!session && privateRoute) return <Navigate replace to="/"/>;
+  if (session?.user.role === 'PLACEMENT_OFFICER') return wrap(<OfficerPortal session={session} request={request} signOut={signOut}/>);
+  if (session?.user.role === 'STUDENT') return wrap(<StudentPortal session={session} request={request} signOut={signOut} updateUser={user => setSession({ ...session, user })}/>);
+  if (session?.user.role === 'RECRUITER') return wrap(<RecruiterPortal session={session} request={request} signOut={signOut}/>);
+  if (session) return wrap(<Portal session={session} signOut={signOut} updateUser={user => setSession({ ...session, user })}/>);
+  return <main className="signin">
+    {themeControl}
+    <section className="panel">
+      <p className="eyebrow"><Link to="/home">Placement Cell</Link></p>
+      <h1>{resetToken ? 'Reset password' : recovery ? 'Forgot password' : register ? 'Student registration' : 'Placement portal sign-in'}</h1>
+      {recoveryMessage && <p role="status" className="text-success">{recoveryMessage}</p>}
       {registered && !register && <p role="status" className="text-success">Student account created. Sign in to complete your profile.</p>}
-      {register ? <Form key="register" fields={[[ 'name', 'Full name' ], [ 'email', 'Email', 'email' ], [ 'password', 'Password (minimum 10 characters)', 'password' ]]}
+      {resetToken ? <Form key="reset" button="Set new password" fields={[[ 'password', 'New password', 'password' ]]} onSave={async body => {
+        await request('auth/reset-password', null, 'POST', { ...body, token: resetToken });
+        setResetToken(null);
+        setRecoveryMessage('Password changed. Sign in with your new password.');
+      }}/> : recovery ? <Form key="recovery" button="Request reset link" fields={[[ 'email', 'Account email', 'email' ]]} onSave={async body => {
+        await request('auth/forgot-password', null, 'POST', body);
+        setRecoveryMessage('If an active account uses that email, a reset link will be sent.');
+      }}/> : register ? <Form key="register" fields={[[ 'name', 'Full name' ], [ 'email', 'Email', 'email' ], [ 'password', 'Password (minimum 10 characters)', 'password' ]]}
         button="Create student account" onSave={async body => {
           await request('student/register', null, 'POST', body);
           setRegistered(true);
-          setRegister(false);
+          navigate('/');
         }}/> : <Form key="login" fields={[[ 'email', 'Email', 'email' ], [ 'password', 'Password', 'password' ]]} button="Sign in" onSave={async body => {
         const next = await request('auth/login', null, 'POST', body);
         if (!['ADMIN', 'PLACEMENT_OFFICER', 'STUDENT', 'RECRUITER'].includes(next.user.role)) throw new Error('Your browser portal is not available yet');
         setSession(next);
       }}/>}
-      <button type="button" className="btn btn-link px-0 mt-3" onClick={() => setRegister(value => !value)}>
-        {register ? 'Back to sign-in' : 'Register as a student'}
-      </button>
+      {recovery || resetToken ? <Link to="/" className="btn btn-link px-0 mt-3" onClick={() => {
+        setResetToken(null); setRecoveryMessage('');
+      }}>Back to sign-in</Link> : <div className="d-flex flex-wrap gap-3 mt-3">
+        <Link to={register ? '/' : '/register'} className="btn btn-link px-0" onClick={() => setRecoveryMessage('')}>
+          {register ? 'Back to sign-in' : 'Register as a student'}
+        </Link>
+        {!register && <Link to="/forgot-password" className="btn btn-link px-0" onClick={() => setRecoveryMessage('')}>Forgot password?</Link>}
+      </div>}
     </section>
   </main>;
 }
 
-createRoot(document.getElementById('root')).render(<App />);
+const root = document.getElementById('root');
+if (root) createRoot(root).render(<BrowserRouter><App/></BrowserRouter>);

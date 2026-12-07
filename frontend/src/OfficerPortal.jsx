@@ -1,7 +1,38 @@
+import { ReportChart } from './ReportChart.jsx';
 import React, { useEffect, useState } from 'react';
 import { Editor, date, driveFields, field, list, number } from './PlacementEditor.jsx';
 
 const titles = { dashboard: 'Overview', companies: 'Companies', drives: 'Placement drives', students: 'Students', announcements: 'Announcements', applications: 'Applications', interviews: 'Interview calendar', reports: 'Reports' };
+
+function ReportBreakdown({ report }) {
+  const [view, setView] = useState('departments');
+  const views = {
+    departments: ['Departments', ['Department', 'Eligible students', 'Placed students'], report.departments.map(row => [row.name, row.eligible, row.placed])],
+    batches: ['Batches', ['Batch', 'Eligible students', 'Placed students'], report.batches.map(row => [row.name, row.eligible, row.placed])],
+    companies: ['Companies', ['Company', 'Applications', 'Selections'], report.companies.map(row => [row.name, row.applications, row.selected])],
+    drives: ['Drives', ['Drive', 'Applications', 'Selections'], report.drives.map(row => [row.name, row.applications, row.selected])],
+    salary: ['Salary distribution', ['Salary band', 'Selected applications'], Object.entries(report.salary)],
+    rounds: ['Interview rounds', ['Round', 'Scheduled', 'Completed'], report.rounds.map(row => [row._id, row.scheduled, row.completed])],
+    placed: ['Placed students', ['Name', 'Roll number', 'Department'], report.roster.filter(row => row.placed).map(row => [row.name, row.rollNumber, row.department])],
+    unplaced: ['Unplaced students', ['Name', 'Roll number', 'Department'], report.roster.filter(row => !row.placed).map(row => [row.name, row.rollNumber, row.department])],
+  };
+  const [title, columns, rows] = views[view];
+  return <section className="panel">
+    <h2>Placement summary</h2>
+    <p>{report.placement.placed} placed · {report.placement.unplaced} unplaced · {report.placement.eligible} active and verified</p>
+    {report.placement.percentage !== null && <p>Selection rate: {report.placement.percentage.toFixed(1)}%</p>}
+    <label className="field"><span>Breakdown</span><select className="form-select" value={view} onChange={event => setView(event.target.value)}>
+      {Object.entries(views).map(([key, [name]]) => <option value={key} key={key}>{name}</option>)}
+    </select></label>
+    <h3 className="h6">{title}</h3>
+    {view === 'salary' && <ReportChart values={report.salary} label="Selected applications by salary band"/>}
+    {rows.length ? <div className="table-responsive"><table className="table">
+      <thead><tr>{columns.map(column => <th key={column}>{column}</th>)}</tr></thead>
+      <tbody>{rows.map((row, index) => <tr key={index}>{row.map((value, cell) => <td key={cell}>{value ?? 'Unknown'}</td>)}</tr>)}</tbody>
+    </table></div> : <p>No records match these filters.</p>}
+  </section>;
+}
+
 
 export function OfficerPortal({ session, request, signOut }) {
   const [section, setSection] = useState('dashboard');
@@ -192,6 +223,7 @@ export function OfficerPortal({ session, request, signOut }) {
             <button className="btn btn-primary">Run report</button>
             <button className="btn btn-outline-secondary" type="button" onClick={() => download(path + '.csv?' + new URLSearchParams(filters), 'placement-applications.csv')}>Export CSV</button>
           </form>
+          {data?.placement && <ReportBreakdown report={data}/>}
           {data?.counts && <section className="panel">
             <h2>Application report</h2>
             <p>{data.total} matching applications · {data.selectedStudents} distinct selected students</p>

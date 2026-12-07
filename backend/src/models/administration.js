@@ -10,6 +10,8 @@ export const User = model('User', new Schema({
   role: { type: String, enum: roles, required: true },
   active: { type: Boolean, default: true },
   tokenVersion: { type: Number, default: 0 },
+  passwordResetDigest: { type: String, select: false, index: { sparse: true } },
+  passwordResetExpiresAt: { type: Date, select: false },
 }, { timestamps: true }));
 
 export const Department = model('Department', new Schema({

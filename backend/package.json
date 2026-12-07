@@ -4,7 +4,10 @@
   "type": "module",
   "scripts": {
     "dev": "node --watch src/server.js",
-    "start": "node src/server.js"
+    "start": "node src/server.js",
+    "seed": "node src/scripts/seed.js",
+    "lint": "eslint .",
+    "test": "node tests/admin-smoke.js && node tests/auth-smoke.js"
   },
   "dependencies": {
     "bcrypt": "6.0.0",
@@ -15,6 +18,11 @@
     "mongoose": "8.24.12",
     "morgan": "1.12.1",
     "multer": "2.5.0",
+    "nodemailer": "10.6.4",
     "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "eslint": "10.16.0",
+    "globals": "17.15.0"
   }
 }

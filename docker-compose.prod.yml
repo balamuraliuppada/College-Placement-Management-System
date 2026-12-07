@@ -14,7 +14,8 @@ services:
     healthcheck:
       test: ["CMD-SHELL", "mongosh --quiet --username placement --password \"$$MONGO_APP_PASSWORD\" --authenticationDatabase college_placement_db --eval 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)' college_placement_db"]
       interval: 5s
-      timeout: 5s
+      timeout: 30s
+      start_period: 20s
       retries: 20
   backend:
     build:
@@ -22,6 +23,12 @@ services:
       target: production
     environment:
       NODE_ENV: production
+      PUBLIC_APP_ORIGIN: ${PUBLIC_APP_ORIGIN:?Set PUBLIC_APP_ORIGIN}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      RESET_FROM: ${RESET_FROM:-}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
       MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD:?Set MONGO_APP_PASSWORD}
     volumes:

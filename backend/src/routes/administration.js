@@ -1,3 +1,6 @@
+import { Company, PlacementDrive } from '../models/placement.js';
+import { Student } from '../models/students.js';
+import { Application } from '../models/recruitment.js';
 import { recruiterRoutes } from './recruiter.js';
 import { studentRoutes } from './student.js';
 import { notificationRoutes } from './notifications.js';
@@ -7,8 +10,7 @@ import { officerRoutes } from './officer.js';
 import { placementRoutes } from './placement.js';
 import { Router } from 'express';
 import bcrypt from 'bcrypt';
-import jwt from 'jsonwebtoken';
-import { rateLimit } from 'express-rate-limit';
+import { authenticationRoutes } from './authentication.js';
 import { z } from 'zod';
 import { AcademicBatch, AuditLog, Department, SystemSettings, User, roles } from '../models/administration.js';
 
@@ -26,39 +28,9 @@ const password = z.string().min(10).refine(value => Buffer.byteLength(value) <= 
 const publicUser = ({ _id, name, email, role, active }) => ({ _id, name, email, role, active });
 
 export function administrationRoutes(secret) {
-  if (!secret || Buffer.byteLength(secret) < 32) throw new Error('JWT_SECRET must be at least 32 bytes');
   const router = Router();
-  const loginLimit = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    limit: 20,
-    handler: (_req, res) => res.status(429).json({ success: false, code: 'RATE_LIMITED', message: 'Try again later' }),
-  });
-  // Use the same bcrypt work factor when an email does not exist.
-  const fallbackHash = bcrypt.hashSync('unused-fallback-password', 12);
-  const tokenOptions = { issuer: 'college-placement', audience: 'placement-web' };
-
-  router.post('/auth/login', loginLimit, async (req, res) => {
-    const input = parse(z.object({ email, password }), req.body);
-    const user = await User.findOne({ email: input.email }).select('+passwordHash');
-    const valid = await bcrypt.compare(input.password, user?.passwordHash ?? fallbackHash);
-    if (!valid || !user?.active) fail(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
-    const accessToken = jwt.sign({ version: user.tokenVersion }, secret, { ...tokenOptions, subject: String(user._id), expiresIn: '15m', algorithm: 'HS256' });
-    send(res, { user: publicUser(user), accessToken });
-  });
-
-  async function authenticate(req, _res, next) {
-    const token = req.get('authorization')?.match(/^Bearer (\S+)$/i)?.[1];
-    let claims;
-    try {
-      claims = jwt.verify(token, secret, { ...tokenOptions, algorithms: ['HS256'] });
-    } catch {
-      fail(401, 'UNAUTHENTICATED', 'Sign in to continue');
-    }
-    req.user = await User.findById(claims.sub);
-    if (!req.user?.active || (claims.version ?? 0) !== req.user.tokenVersion) fail(401, 'UNAUTHENTICATED', 'Sign in to continue');
-    next();
-  }
-  router.get('/auth/me', authenticate, (req, res) => send(res, publicUser(req.user)));
+  const { router: auth, authenticate } = authenticationRoutes({ secret, send, fail, parse });
+  router.use('/auth', auth);
 
   router.use('/placement', placementRoutes({ authenticate, send, fail, parse }));
   router.use('/officer', officerRoutes({ authenticate, send, fail, parse }));
@@ -80,13 +52,32 @@ export function administrationRoutes(secret) {
   });
 
   admin.get('/dashboard', async (_req, res) => {
-    const [groups, departments, academicBatches, recentActivity] = await Promise.all([
+    const now = new Date();
+    const [groups, departments, academicBatches, recentActivity, activeCompanies, activeDrives,
+      eligibility, selections, responses, reviewGroups] = await Promise.all([
       User.aggregate([{ $group: { _id: '$role', count: { $sum: 1 }, active: { $sum: { $cond: ['$active', 1, 0] } } } }]),
       Department.countDocuments(),
       AcademicBatch.countDocuments(),
       AuditLog.find().sort({ _id: -1 }).limit(8).lean(),
+      Company.countDocuments({ archived: false }),
+      Company.distinct('_id', { archived: false }).then(companies => PlacementDrive.countDocuments({
+        company: { $in: companies }, status: 'PUBLISHED', opensAt: { $lte: now }, deadline: { $gt: now },
+      })),
+      User.distinct('_id', { role: 'STUDENT', active: true }).then(users =>
+        Student.find({ user: { $in: users }, verification: 'VERIFIED' }).select('department').populate('department', 'name code').lean()),
+      Application.distinct('student', { status: 'SELECTED' }),
+      Application.distinct('student', { status: 'SELECTED', offerResponse: 'ACCEPTED' }),
+      Student.aggregate([{ $group: { _id: '$verification', count: { $sum: 1 } } }]),
     ]);
-    send(res, { groups, departments, academicBatches, recentActivity });
+    const selected = new Set(selections.map(String));
+    const placementGroups = [...Map.groupBy(eligibility, record => String(record.department?._id)).values()].map(records => ({
+      name: records[0].department?.name ?? 'Unknown department', eligible: records.length,
+      selected: records.filter(record => selected.has(String(record._id))).length,
+    }));
+    const selectedEligible = placementGroups.reduce((sum, group) => sum + group.selected, 0);
+    send(res, { groups, departments, academicBatches, recentActivity, activeCompanies, activeDrives,
+      acceptedOffers: responses.length, selectionRate: eligibility.length ? 100 * selectedEligible / eligibility.length : null,
+      placementGroups, reviewGroups });
   });
 
   const settings = z.strictObject({
@@ -115,7 +106,8 @@ export function administrationRoutes(secret) {
     const target = parse(id, req.params.id);
     const input = parse(z.strictObject({ password }), req.body);
     const user = await User.findOneAndUpdate({ _id: target, role: { $ne: 'ADMIN' } },
-      { $set: { passwordHash: await bcrypt.hash(input.password, 12) }, $inc: { tokenVersion: 1 } });
+      { $set: { passwordHash: await bcrypt.hash(input.password, 12) }, $inc: { tokenVersion: 1 },
+        $unset: { passwordResetDigest: 1, passwordResetExpiresAt: 1 } });
     if (!user) fail(404, 'MANAGED_USER_NOT_FOUND', 'Managed account not found');
     await audit(req, 'Reset managed account password', target);
     send(res, {});
@@ -168,7 +160,9 @@ export function administrationRoutes(secret) {
       .partial().refine(value => Object.keys(value).length > 0, 'Provide changes'), req.body);
     const user = await User.findOneAndUpdate({
       _id: parse(id, req.params.id), role: { $ne: 'ADMIN' },
-    }, { $set: input }, { new: true, runValidators: true });
+    }, { $set: input, ...((input.email !== undefined || input.role !== undefined || input.active !== undefined) && {
+      $inc: { tokenVersion: 1 }, $unset: { passwordResetDigest: 1, passwordResetExpiresAt: 1 },
+    }) }, { new: true, runValidators: true });
     if (!user) fail(404, 'MANAGED_USER_NOT_FOUND', 'Managed account not found');
     await audit(req, 'Updated managed account', user._id);
     send(res, publicUser(user));
